@@ -40,7 +40,11 @@ drive, and the voice's own pan (the patch's and the note's) leans the pair as a 
 channel placed by its pan, and costs what it did. An operator in the middle is as loud in either.
 
 `Env.Adsr(a, d, s, r)`, `Env.Decay(seconds)` (struck: dying
-60 dB over its time whether held or not) and `Env.Gate` are the envelopes; `Filter.LowPass`, `BandPass` and `HighPass`
+60 dB over its time whether held or not) and `Env.Gate` are the envelopes. `Env.Adsr` takes two more, as an FM chip's
+envelope has them: `fall`, seconds for a held note to fall 60 dB on from its sustain (0, the default, holds it), and
+`steady`, a decay that falls at a steady rate in decibels until it reaches the sustain, where by default it eases
+toward it, fast at first and slower near it. In a patch file they follow the four numbers, in that order:
+`"adsr 0.001 0.8 0.5 0.2 fall 3 steady"`; `Filter.LowPass`, `BandPass` and `HighPass`
 the filters, with key tracking, velocity and an envelope of their own.
 
 | Operator | What it makes |

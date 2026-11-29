@@ -23,7 +23,8 @@ namespace BinaryVibrance.Lunelle.Chip;
 ///   "sends": { "space": 0.2 }
 /// }
 /// </code>
-/// An envelope is <c>"gate"</c>, <c>"decay seconds"</c> (<see cref="Env.Decay"/>) or <c>"adsr a d s r"</c>; a mode is
+/// An envelope is <c>"gate"</c>, <c>"decay seconds"</c> (<see cref="Env.Decay"/>) or <c>"adsr a d s r"</c>, which may go on
+/// with <c>"fall seconds"</c> and then <c>"steady"</c> (<see cref="Env.Adsr"/>'s <c>fall</c> and <c>steady</c>); a mode is
 /// <c>"at ratio seconds [level]"</c> or <c>"fixed hz seconds [level]"</c>. A file whose patch is code (<c>"code":
 /// "Name"</c>, ejected) has no patch to read. In a project, a patch's id is its path, and the project's resolver
 /// (<see cref="Format.Resolver"/>) resolves its <c>"base"</c> and gives it its id as its <c>"name"</c> before this reads it;
@@ -287,11 +288,14 @@ public static class PatchFile
 		};
 	}
 
-	/// <summary>An envelope as a file writes it: "gate", "decay 0.3" or "adsr 0.01 0.4 0.7 0.15".</summary>
+	/// <summary>
+	/// An envelope as a file writes it: "gate", "decay 0.3" or "adsr 0.01 0.4 0.7 0.15", the last with "fall 2" and "steady"
+	/// after it when it has them.
+	/// </summary>
 	public static string Envelope(EnvelopeShape e) =>
 		e == EnvelopeShape.Gate ? "gate"
 		: e == EnvelopeShape.Struck(e.Decay) ? $"decay {F(e.Decay)}"
-		: $"adsr {F(e.Attack)} {F(e.Decay)} {F(e.Sustain)} {F(e.Release)}";
+		: $"adsr {F(e.Attack)} {F(e.Decay)} {F(e.Sustain)} {F(e.Release)}{(e.Fall != 0f ? $" fall {F(e.Fall)}" : "")}{(e.Steady ? " steady" : "")}";
 
 	/// <summary>An envelope as a file writes it, read.</summary>
 	/// <exception cref="FormatException">It isn't one.</exception>
@@ -300,13 +304,29 @@ public static class PatchFile
 	private static EnvelopeShape Envelope(string text, string patch)
 	{
 		var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-		return words switch
+		switch (words)
 		{
-			["gate"] => EnvelopeShape.Gate,
-			["decay", var s] => EnvelopeShape.Struck(Number(s, patch)),
-			["adsr", var a, var d, var s, var r] => EnvelopeShape.Adsr(Number(a, patch), Number(d, patch), Number(s, patch), Number(r, patch)),
-			_ => throw new FormatException($"Patch '{patch}': \"{text}\" isn't an envelope (\"gate\", \"decay s\" or \"adsr a d s r\")."),
-		};
+			case ["gate"]:
+				return EnvelopeShape.Gate;
+			case ["decay", var s]:
+				return EnvelopeShape.Struck(Number(s, patch));
+			case ["adsr", var a, var d, var s, var r, .. var rest]:
+				{
+					// After the four, in this order and each optional: "fall seconds", then "steady"
+					var fall = 0f;
+					var at = 0;
+					if (rest is ["fall", var f, ..])
+					{
+						fall = Number(f, patch);
+						at = 2;
+					}
+					var steady = rest.Length > at && rest[at] == "steady";
+					if (rest.Length == at + (steady ? 1 : 0))
+						return EnvelopeShape.Adsr(Number(a, patch), Number(d, patch), Number(s, patch), Number(r, patch), fall, steady);
+					break;
+				}
+		}
+		throw new FormatException($"Patch '{patch}': \"{text}\" isn't an envelope (\"gate\", \"decay s\" or \"adsr a d s r [fall f] [steady]\").");
 	}
 
 	private static string ModeText(Mode m) =>

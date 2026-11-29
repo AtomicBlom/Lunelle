@@ -66,7 +66,7 @@ public class MusicGeneratorTests
 		var spec = PatchSpec.From(Patch.Build("pluck", p =>
 		{
 			var pick = p.Sine(3f, Env.Decay(0.05f), 0.7f, velocity: 0.5f);
-			p.Out(p.Sine(1f, Env.Adsr(0.002f, 0.4f, 0.2f, 0.1f)).ModulatedBy(pick, 0.4f).Detune(7f), p.Noise(Env.Decay(0.01f), 0.2f, pink: true));
+			p.Out(p.Sine(1f, Env.Adsr(0.002f, 0.4f, 0.2f, 0.1f, fall: 1.5f, steady: true)).ModulatedBy(pick, 0.4f).Detune(7f), p.Noise(Env.Decay(0.01f), 0.2f, pink: true));
 			p.Filter(Filter.LowPass(1800f, q: 1.1f, envelopeOctaves: 2f, envelope: Env.Decay(0.3f)));
 			p.Macro(new Macro(0), MacroTarget.FilterCutoff, 0.5f, 2f);
 			p.Send(ChipSend.Space, 0.15f);
