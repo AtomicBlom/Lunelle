@@ -150,4 +150,32 @@ public class PatchTests
 		var knock = p.Sine(1f, Env.Decay(0.005f)).Fixed(2000f);
 		p.Out(p.Modes(Mode.At(1f, 0f)).DrivenBy(knock));
 	});
+
+	[Test]
+	public void A_negative_fall_is_refused() => ShouldRefuse(p => p.Out(p.Sine(1f, Env.Adsr(0.01f, 0.1f, 0.5f, 0.1f, fall: -1f))));
+
+	[Test]
+	[Arguments("adsr 0.01 0.4 0.7 0.15")]
+	[Arguments("adsr 0.01 0.4 0.7 0.15 fall 2")]
+	[Arguments("adsr 0.01 0.4 0.7 0.15 steady")]
+	[Arguments("adsr 0.01 0.4 0.7 0.15 fall 2.5 steady")]
+	public void An_envelope_with_a_fall_or_a_steady_decay_reads_back_as_written(string text) =>
+		PatchFile.Envelope(PatchFile.Envelope(text)).ShouldBe(text);
+
+	[Test]
+	public void An_envelope_reads_its_fall_and_steady_decay()
+	{
+		var e = PatchFile.Envelope("adsr 0.01 0.4 0.7 0.15 fall 2.5 steady");
+		e.ShouldBe(Env.Adsr(0.01f, 0.4f, 0.7f, 0.15f, fall: 2.5f, steady: true));
+		e.Fall.ShouldBe(2.5f);
+		e.Steady.ShouldBeTrue();
+	}
+
+	[Test]
+	[Arguments("adsr 0.01 0.4 0.7 0.15 steady fall 2")]
+	[Arguments("adsr 0.01 0.4 0.7 0.15 fall")]
+	[Arguments("adsr 0.01 0.4 0.7 0.15 fall 2 steady steady")]
+	[Arguments("adsr 0.01 0.4 0.7 0.15 loud")]
+	public void An_envelope_with_its_extras_out_of_order_or_unknown_is_refused(string text) =>
+		Should.Throw<FormatException>(() => PatchFile.Envelope(text)).Message.ShouldContain("[fall f] [steady]");
 }

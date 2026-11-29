@@ -226,9 +226,21 @@ internal sealed class PatchEmitter(MusicContext context)
 			return "Env.Gate";
 		if (w.Length == 2 && w[0] == "decay")
 			return $"Env.Decay({Code.F(w[1])})";
-		if (w.Length == 5 && w[0] == "adsr")
-			return $"Env.Adsr({Code.F(w[1])}, {Code.F(w[2])}, {Code.F(w[3])}, {Code.F(w[4])})";
-		throw new FormatError($"\"{text}\" isn't an envelope (\"gate\", \"decay s\" or \"adsr a d s r\")", where);
+		if (w.Length >= 5 && w[0] == "adsr")
+		{
+			// After the four, in this order and each optional: "fall seconds", then "steady"
+			var at = 5;
+			var fall = "";
+			if (w.Length >= at + 2 && w[at] == "fall")
+			{
+				fall = $", fall: {Code.F(w[at + 1])}";
+				at += 2;
+			}
+			var steady = w.Length > at && w[at] == "steady";
+			if (w.Length == at + (steady ? 1 : 0))
+				return $"Env.Adsr({Code.F(w[1])}, {Code.F(w[2])}, {Code.F(w[3])}, {Code.F(w[4])}{fall}{(steady ? ", steady: true" : "")})";
+		}
+		throw new FormatError($"\"{text}\" isn't an envelope (\"gate\", \"decay s\" or \"adsr a d s r [fall f] [steady]\")", where);
 	}
 
 	private static string LevelArgs(Op o, bool force)

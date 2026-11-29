@@ -416,4 +416,17 @@ public class ChipTests
 		});
 		chip.Stats.ActiveOperators.ShouldBeGreaterThan(0);   // and it was playing: not silence allocating nothing
 	}
+
+	[Test]
+	public void A_held_note_with_a_fall_fades_while_held()
+	{
+		// Straight to a sustain of 1, then 60 dB over the fall's second, the key still down: 30 dB quieter half a second on
+		using var rig = new ChipRig();
+		var falling = rig.Chip.AddInstrument(Patch.Build("falling", p => p.Out(p.Sine(1f, Env.Adsr(0.001f, 0.1f, 1f, 0.1f, fall: 1f, steady: true)))));
+		rig.Chip.NoteOn(falling, 69, velocity: 1f);
+		rig.Seconds(1.2);
+		var early = rig.RmsLeft(0.1, 0.05);
+		var later = rig.RmsLeft(0.6, 0.05);
+		(20 * Math.Log10(later / early)).ShouldBe(-30, 1.0);
+	}
 }

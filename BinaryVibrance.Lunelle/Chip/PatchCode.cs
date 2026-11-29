@@ -131,7 +131,7 @@ public static class PatchCode
 	private static string Envelope(EnvelopeShape e) =>
 		e == EnvelopeShape.Gate ? "Env.Gate"
 		: e == EnvelopeShape.Struck(e.Decay) ? $"Env.Decay({F(e.Decay)})"
-		: $"Env.Adsr({F(e.Attack)}, {F(e.Decay)}, {F(e.Sustain)}, {F(e.Release)})";
+		: $"Env.Adsr({F(e.Attack)}, {F(e.Decay)}, {F(e.Sustain)}, {F(e.Release)}{(e.Fall != 0f ? $", fall: {F(e.Fall)}" : "")}{(e.Steady ? ", steady: true" : "")})";
 
 	// ", level, velocity: v", leaving off what is the default
 	private static string LevelArgs(OperatorSpec o, bool force)
