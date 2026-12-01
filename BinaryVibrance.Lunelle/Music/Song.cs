@@ -176,7 +176,7 @@ public sealed class Song(string name)
 	}
 
 	/// <summary>
-	/// Every cue a condition (a part's or an exit's), a level or a macro names, each once, in the order first named: the
+	/// Every cue a condition (a part's or an exit's), a level, a macro or a note copy names, each once, in the order first named: the
 	/// cues the game tells it, so not its <see cref="Variations"/>, which it picks for itself.
 	/// </summary>
 	public IReadOnlyList<CueBase> Cues
@@ -190,9 +190,17 @@ public sealed class Song(string name)
 					cues.Add(cue);
 			}
 			foreach (var track in _tracks)
+			{
 				foreach (var macro in track.Macros)
 					if (macro.Cue is { } cue)
 						Add(cue);
+				foreach (var effect in track.NoteEffects)
+					if (effect is NoteDouble d)
+						foreach (var copy in d.Copies)
+							foreach (var cue in new[] { copy.LevelDb.Cue, copy.CentsValue.Cue, copy.PanValue?.Cue })
+								if (cue is not null)
+									Add(cue);
+			}
 			foreach (var section in _sections)
 				foreach (var placement in section.Placements)
 				{

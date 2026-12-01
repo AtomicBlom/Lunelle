@@ -34,6 +34,9 @@ public sealed class Strum : Part
 	/// <summary>A strum pattern in sixteenth notes.</summary>
 	public static Strum Sixteenths(string pattern) => new(pattern, Ticks.Sixteenth, Music.Voicing.Open, 12f);
 
+	/// <summary>A strum pattern in thirty-second notes.</summary>
+	public static Strum ThirtySeconds(string pattern) => new(pattern, Ticks.ThirtySecond, Music.Voicing.Open, 12f);
+
 	/// <summary>The same pattern in another voicing: <see cref="Music.Voicing.Open"/> unless set.</summary>
 	public Strum Voicing(Voicing voicing) => new(_pattern, _step, voicing, _spreadMs);
 

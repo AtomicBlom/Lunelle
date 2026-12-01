@@ -95,4 +95,31 @@ public sealed class Placement
 
 	/// <summary>The part that replaces the section's last bar (<see cref="EndWith"/>), or null.</summary>
 	public Part? FillPart { get; private set; }
+
+	internal ParsedPart? LeadInParsed { get; private set; }
+
+	/// <summary>The part played before its section starts (<see cref="LeadIn"/>), or null.</summary>
+	public Part? LeadInPart { get; private set; }
+
+	/// <summary>
+	/// <paramref name="leadIn"/> is played before the section starts, whatever section is ending: a pickup into its first
+	/// bar. It is at most a bar long and ends on the bar line. From its first note, it takes this track's notes in the bar
+	/// before (an <see cref="EndWith"/> fill's too); the other tracks play on. It plays whenever the section comes next, the
+	/// same section again too, but not at the song's very start, nor before a jump. A song with a lead-in chooses each next
+	/// section as its last bar starts, so a cue changed in that bar is answered at the edge after.
+	/// </summary>
+	/// <exception cref="ArgumentException">It is longer than a bar.</exception>
+	public Placement LeadIn(Part leadIn)
+	{
+		Track.Song.CheckOpen();
+
+		ArgumentNullException.ThrowIfNull(leadIn);
+		leadIn.Check(Track);
+		var parsed = leadIn.Parse(Section.Song.Meter);
+		if (parsed.LengthTicks > Section.Song.Meter.TicksPerBar)
+			throw new ArgumentException($"A lead-in is a bar long at most; this one is {parsed.LengthTicks} ticks, and a bar {Section.Song.Meter.TicksPerBar}.", nameof(leadIn));
+		LeadInParsed = parsed;
+		LeadInPart = leadIn;
+		return this;
+	}
 }

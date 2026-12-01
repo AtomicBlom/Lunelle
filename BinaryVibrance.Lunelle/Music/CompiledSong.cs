@@ -28,6 +28,8 @@ internal sealed class CompiledSong
 	public CompiledSection[] Sections { get; private init; } = [];
 	public int LatchCount { get; private init; }
 	public int MostPlacements { get; private init; }
+	// Whether any part has a lead-in: then the next section is chosen as each section's last bar starts
+	public bool HasLeadIns { get; private init; }
 	public ChipOptions ChipOptions { get; private init; } = new();
 
 	public int SlotOf(CueBase cue) => Array.IndexOf(Cues, cue);
@@ -67,6 +69,7 @@ internal sealed class CompiledSong
 		var ticksPerBar = song.Meter.TicksPerBar;
 		CueBase[] cues = [.. song.Variations, .. song.Cues];
 		int Slot(CueBase cue) => Array.IndexOf(cues, cue);
+		CopyFollow Follow(CopyValue value) => new(value.From, value.To, value.Cue is { } cue ? Slot(cue) : -1);
 
 		var tracks = new CompiledTrack[song.Tracks.Count];
 		for (var t = 0; t < tracks.Length; t++)
@@ -84,6 +87,13 @@ internal sealed class CompiledSong
 				HumaniseMs = track.HumaniseMs,
 				HumaniseVelocity = track.HumaniseVelocity,
 				Seed = Seed(track.Name),
+				NoteStages = [.. track.NoteEffects.Select(effect => effect is NoteDouble d
+					? new CompiledNoteStage
+					{
+						Copies = [.. d.Copies.Select(c => new CompiledCopy(c.Time.Ticks, c.Time.Seconds, Follow(c.LevelDb), c.VelocityScale, Follow(c.CentsValue),
+							c.Semitones, c.PanValue is not null, c.PanValue is { } pan ? Follow(pan) : default, c.Target is { } to && to != track ? to.Index : -1))],
+					}
+					: new CompiledNoteStage { Humanise = true })],
 				// A macro some section sweeps and the track says nothing about is held at 0 (where every macro starts), so
 				// it goes back there when the section that swept it is over
 				Macros =
@@ -96,6 +106,8 @@ internal sealed class CompiledSong
 			};
 		}
 
+		int VariationSlot(Variation variation) => song.Variations.ToList().IndexOf(variation);
+		var hasLeadIns = false;
 		var latches = 0;
 		var gainSlots = 0;
 		var sections = new CompiledSection[song.Sections.Count];
@@ -109,7 +121,10 @@ internal sealed class CompiledSong
 			{
 				var placement = section.Placements[p];
 				var track = placement.Track;
-				var context = new PartContext(scale, section.Chords, ticksPerBar, track.OctaveValue, track.Kit, song.Tempo, track.SwingRatio, track.SwingStep);
+				var context = new PartContext(scale, section.Chords, ticksPerBar, track.OctaveValue, track.Kit, song.Tempo, track.SwingRatio, track.SwingStep)
+				{
+					VariationSlot = VariationSlot,
+				};
 				var events = new List<SongEvent>();
 				var parsed = placement.Parsed;
 				// The part repeated through the section, cut at its end (or at the last bar, which a fill takes)
@@ -119,6 +134,15 @@ internal sealed class CompiledSong
 				placement.Fill?.Emit(context, length - ticksPerBar, length, events);
 
 				events.Sort((a, b) => a.Tick != b.Tick ? a.Tick.CompareTo(b.Tick) : a.Note.CompareTo(b.Note));
+
+				// Its lead-in, ending on the bar line before the section: read against the section's first chord
+				var leadIn = new List<SongEvent>();
+				if (placement.LeadInParsed is { } lead)
+				{
+					lead.Emit(context, ticksPerBar - lead.LengthTicks, ticksPerBar, leadIn);
+					leadIn.Sort((a, b) => a.Tick != b.Tick ? a.Tick.CompareTo(b.Tick) : a.Note.CompareTo(b.Note));
+					hasLeadIns |= leadIn.Count > 0;
+				}
 
 				var program = new List<ConditionOp>();
 				if (placement.Condition is { } condition)
@@ -147,6 +171,8 @@ internal sealed class CompiledSong
 					LevelSlot = levelSlot,
 					GainSlot = gainSlot,
 					OnPhrase = placement.IsOnPhrase,
+					LeadIn = [.. leadIn],
+					LeadInFrom = leadIn.Count > 0 ? leadIn[0].Tick : 0,
 				};
 			}
 			most = Math.Max(most, placements.Length);
@@ -192,6 +218,7 @@ internal sealed class CompiledSong
 			Sections = sections,
 			LatchCount = latches,
 			MostPlacements = most,
+			HasLeadIns = hasLeadIns,
 			ChipOptions = new ChipOptions
 			{
 				Voices = song.Voices,
@@ -218,7 +245,14 @@ internal sealed class CompiledSong
 					named.Add(index);
 		}
 		foreach (var placement in section.Placements)
+		{
 			Add(placement.Condition);
+			// The variations its part, fill or lead-in chooses by
+			foreach (var part in new[] { placement.Part, placement.FillPart, placement.LeadInPart })
+				foreach (var variation in part?.Variations ?? [])
+					if (song.Variations.ToList().IndexOf(variation) is >= 0 and var index && !named.Contains(index))
+						named.Add(index);
+		}
 		foreach (var exit in section.Exits)
 			Add(exit.When);
 		return [.. named];

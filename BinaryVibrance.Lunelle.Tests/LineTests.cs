@@ -19,6 +19,35 @@ public class LineTests
 	}
 
 	[Test]
+	public void Thirty_seconds_are_32_steps_a_bar()
+	{
+		var notes = Notes(Line.ThirtySeconds("1 2 3 - . . . . . . . . . . . . . . . . . . . . . . . . . . . 5"));
+
+		notes.Select(n => (n.Tick, n.Length)).ShouldBe([(0, 120), (120, 120), (240, 240), (3720, 120)]);
+		Should.Throw<NotationException>(() => Line.ThirtySeconds("1 2 3 4 5 6 7 8 1 2 3 4 5 6 7 8").Parse(Meter.FourFour));
+	}
+
+	[Test]
+	public void A_file_says_thirty_seconds_and_writes_it_back()
+	{
+		const string file = """
+			{
+			  "format": "lunelle-song/3", "name": "fast", "tempo": 150, "scale": "C major",
+			  "tracks": [{ "name": "click", "patch": "click" }],
+			  "sections": [{ "name": "a", "bars": 1, "chords": "I",
+			    "parts": [{ "track": "click", "line": "thirty-seconds", "notes": "1 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 5" }] }]
+			}
+			""";
+		var bindings = new SongBindings { Patch = n => n == MusicRig.Click.Name ? MusicRig.Click : null };
+
+		var song = SongFile.Load(file, bindings);
+		var written = SongFile.Write(SongFile.ToJson(song));
+
+		written.ShouldContain("\"thirty-seconds\"");
+		SongFile.Write(SongFile.ToJson(SongFile.Load(written, bindings))).ShouldBe(written);
+	}
+
+	[Test]
 	public void Octaves_accidentals_accents_and_slides()
 	{
 		var notes = Notes(Line.Eighths("1' 1, b3 #4 ^5 6~ . ."));

@@ -16,6 +16,14 @@ public class BeatTests
 	}
 
 	[Test]
+	public void Thirty_seconds_place_a_flam_between_sixteenths()
+	{
+		var hits = ((Beat.Parsed)Beat.ThirtySeconds((Kit.Snare, "x.ox .... .... .... .... .... .... ....")).Parse(Meter.FourFour)).Hits;
+
+		hits.Select(h => h.Tick).ShouldBe([0, 240, 360]);
+	}
+
+	[Test]
 	public void A_digit_is_a_hit_at_that_many_tenths()
 	{
 		var hits = ((Beat.Parsed)Beat.Eighths((Kit.Snare, "1.3. 5.9.")).Parse(Meter.FourFour)).Hits;

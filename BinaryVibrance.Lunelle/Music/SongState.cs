@@ -16,6 +16,9 @@ internal sealed class SongState
 		var most = Math.Max(1, song.MostPlacements);
 		Cursor = new int[most];
 		Active = new bool[most];
+		LeadCursor = new int[most];
+		LeadActive = new bool[most];
+		PendingPicks = new int[song.Variations.Length];
 		Published = new bool[most];
 		NoteIds = new int[most * NoteMemory];
 		NoteEnds = new long[most * NoteMemory];
@@ -58,6 +61,14 @@ internal sealed class SongState
 	// Per placement of the section playing
 	public int[] Cursor { get; }
 	public bool[] Active { get; }
+
+	// Per placement of the section chosen next, while its lead-ins play (MusicSource.Commit)
+	public int[] LeadCursor { get; }
+	public bool[] LeadActive { get; }
+
+	// Per variation, the option the section chosen next picked as the last bar started (0: none): its lead-ins play by
+	// it, and the section takes it as it starts, while the bar still playing keeps the pick it started with
+	public int[] PendingPicks { get; }
 	public bool[] Published { get; }              // Active as the game reads it
 	public int[] NoteIds { get; }
 	public long[] NoteEnds { get; }

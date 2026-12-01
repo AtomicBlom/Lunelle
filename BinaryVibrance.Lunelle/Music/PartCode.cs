@@ -110,6 +110,7 @@ public static class PartCode
 		Ticks.Quarter => "Quarters",
 		Ticks.Eighth => "Eighths",
 		Ticks.Sixteenth => "Sixteenths",
+		Ticks.ThirtySecond => "ThirtySeconds",
 		Ticks.Triplet => "Triplets",
 		_ => throw new NotSupportedException($"A step of {step} ticks, which a part can't be written in."),
 	};

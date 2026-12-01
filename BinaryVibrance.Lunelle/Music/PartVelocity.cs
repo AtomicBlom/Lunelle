@@ -20,6 +20,10 @@ public sealed class PartVelocity : Part
 
 	internal override void Check(SongTrack track) => Inner.Check(track);
 
+	internal override IEnumerable<Variation> Variations => Inner.Variations;
+
+	internal override bool HasChoice => Inner.HasChoice;
+
 	internal override ParsedPart Parse(Meter meter) => new Parsed(Inner.Parse(meter), Scale);
 
 	private sealed class Parsed(ParsedPart inner, float scale) : ParsedPart(inner.LengthTicks)

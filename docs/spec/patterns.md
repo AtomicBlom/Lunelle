@@ -44,7 +44,7 @@ content into an entry of its own.
 | `strum` | `step`, `notes`, optionally `voicing` and `spread` | A patch track |
 
 - **`step`** is the grid, written as format 1's part keys are (`"quarters"`, `"eighths"`, `"sixteenths"`,
-  `"triplets"`).
+  `"thirty-seconds"`, `"triplets"`).
 - **`meter`** is optional (default `4/4`). It's what the pattern's bars are counted in.
 - **A pattern is as long as its bars.** Every bar must be whole, as in format 1. A part repeats a shorter pattern
   through its section and cuts a longer one at the section's end, as it does today.
@@ -147,7 +147,46 @@ public static partial class Patterns
 A part referencing a pattern applies its transforms in the generated code. The generated song plays what
 `SongFile.Load` plays from the same files, as `MusicGeneratorTests` checks today.
 
-## 8. Test cases
+## 8. A song's own patterns, play lists and lead-ins
+
+Music a song uses again and again but no other song wants (a verse's two bars of drums, a pickup into a phrase) is
+kept in the song file, not a file of its own:
+
+```json
+"variations": [{ "name": "a-end", "options": 2, "pick": "cycle" }],
+"patterns": {
+  "a":       { "line": "thirty-seconds", "notes": "1' - - 5 …" },
+  "a-end-1": { "line": "thirty-seconds", "notes": "…" },
+  "a-end-2": { "line": "thirty-seconds", "notes": "…" },
+  "a-in":    { "line": "thirty-seconds", "notes": ". . … 5 - - 7 - -" },
+  "a-all":   { "play": ["a", "a"] }
+},
+"sections": [{ "name": "A", "bars": 6, "parts": [
+  { "track": "lead", "play": ["a-all", { "variation": "a-end", "options": ["a-end-1", "a-end-2"] }], "leadIn": "a-in" }
+] }]
+```
+
+- **A song's pattern** is written as a part writes its content (`line`/`beat`/`strum` with its keys, a `sequence`,
+  or a `play` list), in the song's meter. A bare name is looked for in the song first, then in the project: one idea
+  of a pattern, kept in two places. A song's patterns that name each other round in a circle are an error.
+- **`play`** is a part's list of pieces, played one after another: a pattern's name, `{ "pattern", "times", …transforms }`,
+  content of its own, or a variation item. Shorter than the section, the list repeats, as a part does. It is the
+  part's `sequence`, with names.
+- **A variation item** `{ "variation": "a-end", "options": [...] }` plays the option the variation picked as the
+  section started (`Part.Choose` in code). Its options are all the same length, one for each of the variation's, and
+  can't be variation items themselves. A section played twice with a `cycle` variation ends one way, then the other:
+  the near-copy sections a song would otherwise need are one section.
+- **`endWith`** (the last bar, whatever the section's length) and **`leadIn`** take a pattern's name or content.
+- **A lead-in** is played before its section starts, whatever section is ending: a pickup at most a bar long, ending
+  on the bar line. From its first note it takes its track's notes in the bar before, a fill's too; the other tracks
+  play on. It plays whenever the section comes next (itself again too), not at the song's very start, and not before a
+  jump. It reads its section's first chord. A song with any lead-in chooses each next section, and picks its
+  variations, as the last bar starts, so a cue changed in that bar is answered at the edge after; a song without
+  lead-ins chooses at the edge.
+- Resolved, the names are gone: a song loads as if each part had its pieces written in, and a song written back from
+  code says them as content.
+
+## 9. Test cases
 
 1. **Equivalence.** For every pattern kind, a part with `pattern` and a part with the same content inline render
    bit-identically. With each transform, they match the inline content rewritten by hand.
@@ -160,7 +199,7 @@ A part referencing a pattern applies its transforms in the generated code. The g
 6. **Both modes.** The generated `Patterns` members, and the parts using them, render bit-identically to the runtime
    load.
 
-## 9. Out of scope
+## 10. Out of scope
 
 - Derived patterns (a pattern based on another with edits). Copy it, or use transforms.
 - Transforms that edit notes (transpose a beat row, add or remove hits, reverse).

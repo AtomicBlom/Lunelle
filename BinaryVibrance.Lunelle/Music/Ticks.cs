@@ -1,6 +1,6 @@
 namespace BinaryVibrance.Lunelle.Music;
 
-/// <summary>Music's clock: 960 ticks a quarter note (a beat), so eighths, sixteenths and triplets are all whole numbers.</summary>
+/// <summary>Music's clock: 960 ticks a quarter note (a beat), so eighths, sixteenths, thirty-seconds and triplets are all whole numbers.</summary>
 public static class Ticks
 {
 	/// <summary>Ticks a beat, a quarter note.</summary>
@@ -15,6 +15,9 @@ public static class Ticks
 	/// <summary>A sixteenth note.</summary>
 	public const int Sixteenth = 240;
 
+	/// <summary>A thirty-second note.</summary>
+	public const int ThirtySecond = 120;
+
 	/// <summary>An eighth-note triplet: three to a quarter.</summary>
 	public const int Triplet = 320;
 
@@ -24,6 +27,7 @@ public static class Ticks
 		Quarter => "quarters",
 		Eighth => "eighths",
 		Sixteenth => "sixteenths",
+		ThirtySecond => "thirty-seconds",
 		Triplet => "triplets",
 		_ => $"steps of {step} ticks",
 	};

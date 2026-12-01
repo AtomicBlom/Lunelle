@@ -36,6 +36,47 @@ sealed class Resolver
 	/// <summary>What resolving found wrong, each against the file it is in.</summary>
 	public List<FormatProblem> Problems { get; } = new();
 
+	// A resolver with no project, for a song file read alone (OwnPatterns)
+	private Resolver() => Project = null!;
+
+	/// <summary>
+	/// A song file read alone, without its project: its own patterns (<c>"patterns"</c>) written into the parts, fills and
+	/// lead-ins that name them, and its parts' <c>"play"</c> lists made sequences (spec/patterns.md §8), as a project's
+	/// resolver writes them. A pattern of a project's can't be found here, and is said. What it finds wrong is returned; a
+	/// part that can't be written in is left out, and the song's <c>"patterns"</c> are removed.
+	/// </summary>
+	/// <param name="json">The song file's JSON, changed in place.</param>
+	/// <param name="label">The file, as a problem names it.</param>
+	public static List<FormatProblem> OwnPatterns(JObject json, string label)
+	{
+		var resolver = new Resolver();
+		var own = new LocalPatterns(json["patterns"] as JObject, label, null);
+		foreach (var section in json["sections"]?.Items ?? System.Array.Empty<JNode>())
+		{
+			if (section["parts"] is not JArray parts)
+				continue;
+			for (var i = parts.Values.Count - 1; i >= 0; i--)
+			{
+				if (parts.Values[i] is not JObject part)
+					continue;
+				if (!resolver.Expand(part, own))
+				{
+					parts.Values.RemoveAt(i);
+					continue;
+				}
+				foreach (var key in new[] { "endWith", "leadIn" })
+				{
+					if (part[key] is JString named)
+						part.Set(key, new JObject().At<JObject>(named).Set("pattern", named.Clone()));
+					if (part[key] is JObject extra && !resolver.Expand(extra, own))
+						part.Remove(key);
+				}
+			}
+		}
+		json.Remove("patterns");
+		return resolver.Problems;
+	}
+
 	/// <summary>A sample's located path: its library's key (<see cref="ProjectLibrary.Key"/>), <c>//</c>, its path there.</summary>
 	public static string Locate(string libraryKey, string path) => libraryKey + "//" + path;
 
@@ -439,7 +480,19 @@ sealed class Resolver
 		foreach (var track in json["tracks"]?.Items ?? System.Array.Empty<JNode>())
 			if (track["name"]?.Str is { } trackName)
 				tracks[trackName] = track;
+		// A copy sent to a track whose own note effects copy it again: an echo of the echo, which may be meant ("warn":
+		// false says so)
+		foreach (var track in tracks.Values)
+			foreach (var effect in track["noteEffects"]?.Items ?? System.Array.Empty<JNode>())
+				foreach (var copy in effect["copies"]?.Items ?? System.Array.Empty<JNode>())
+					if (copy["to"] is { Str: { } to } toNode && copy["warn"] is not JBool { Value: false }
+						&& tracks.TryGetValue(to, out var target)
+						&& (target["noteEffects"]?.Items ?? System.Array.Empty<JNode>()).Any(e => e["fx"]?.Str == "double"))
+						Problem($"track '{track["name"]?.Str}' sends a copy to '{to}', whose own note effects copy it again (\"warn\": false if that's meant)", toNode, warning: true);
 		var meter = json["meter"]?.Str ?? "4/4";
+		var ownPatterns = new LocalPatterns(json["patterns"] as JObject, song.Label, song);
+		if (json["patterns"] is { } patternsNode && !(patternsNode is JObject))
+			Problem("\"patterns\" names the song's own: { \"verse\": { \"line\": \"eighths\", \"notes\": … } }", patternsNode);
 		foreach (var section in json["sections"]?.Items ?? System.Array.Empty<JNode>())
 		{
 			if (section["parts"] is not JArray parts)
@@ -451,12 +504,23 @@ sealed class Resolver
 				var trackName = part["track"]?.Str;
 				var track = trackName is not null && tracks.TryGetValue(trackName, out var t) ? t : null;
 				var kit = trackName is not null && kitOf.TryGetValue(trackName, out var k) ? k : null;
-				if (!WriteIn(part, track, kit, meter, song, true))
+				if (!Expand(part, ownPatterns) || !WriteIn(part, track, kit, meter, song, true))
+				{
 					parts.Values.RemoveAt(i);
-				else if (part["endWith"] is JObject fill && !WriteIn(fill, track, kit, meter, song, false))
-					part.Remove("endWith");
+					continue;
+				}
+				// A fill and a lead-in: content of their own, or a pattern's name
+				foreach (var key in new[] { "endWith", "leadIn" })
+				{
+					if (part[key] is JString named)
+						part.Set(key, new JObject().At<JObject>(named).Set("pattern", named.Clone()));
+					if (part[key] is JObject extra && (!Expand(extra, ownPatterns) || !WriteIn(extra, track, kit, meter, song, false)))
+						part.Remove(key);
+				}
 			}
 		}
+		// Written into the parts that play them, the song's own patterns are done with
+		json.Remove("patterns");
 		json.Set("name", new JString(song.Id));
 		resolved.Exports.AddRange(ExportSpec.Read(json, resolved, song.Owner.Manifest.Macros.Select(m => m.Name).ToList(), (message, at) => Problem(message, at)));
 		return resolved;
@@ -507,7 +571,7 @@ sealed class Resolver
 				transforms.Set(name, value);
 				part.Remove(name);
 			}
-		Transform(written, transforms, content.Kind, song, patternNode.Str!);
+		Transform(written, transforms, content.Kind, song.Label, patternNode.Str!);
 		part.Remove("pattern");
 		foreach (var member in written.Members)
 			part.Set(member.Key, member.Value);
@@ -521,6 +585,215 @@ sealed class Resolver
 		return true;
 	}
 
+	// A song's own patterns ("patterns": { "verse-drums": { "beat": …, "rows": … } }), each written as a part writes its
+	// content, found by a bare name before the project's
+	private sealed class LocalPatterns
+	{
+		public LocalPatterns(JObject? json, string label, EntryFile? song)
+		{
+			Json = json;
+			Label = label;
+			Song = song;
+		}
+
+		public JObject? Json { get; }
+		public string Label { get; }
+		public EntryFile? Song { get; }   // the song's file in its project; null for a song read alone
+		public Dictionary<string, JObject?> Done { get; } = new Dictionary<string, JObject?>(StringComparer.Ordinal);
+		public List<string> Chain { get; } = new List<string>();
+	}
+
+	private static readonly string[] ContentKeys = { "line", "beat", "strum", "notes", "rows", "sequence", "part" };
+
+	// A part's "play" list made its "sequence", and a "pattern" it names that is the song's own written in; false when it
+	// can't be (said), so the part is left out. A project pattern is left to WriteIn
+	private bool Expand(JObject part, LocalPatterns local)
+	{
+		void Problem(string message, JNode? at, bool warning = false) =>
+			Problems.Add(new FormatProblem(local.Label, message, at?.Start ?? 0, at?.Length ?? 0, warning));
+		if (part["play"] is { } play)
+		{
+			if (!(play is JArray list) || list.Values.Count == 0)
+			{
+				Problem("\"play\" lists the pieces to play: [\"verse\", \"verse\", \"turn\"]", play);
+				return false;
+			}
+			foreach (var kind in ContentKeys.Concat(new[] { "pattern" }))
+				if (part[kind] is not null)
+				{
+					Problem($"a part plays a \"play\" list or its own \"{kind}\", not both", part);
+					return false;
+				}
+			var items = new JArray().At<JArray>(play);
+			foreach (var item in list.Values)
+			{
+				var content = Item(item, local, true);
+				if (content is null)
+					return false;
+				items.Values.Add(content);
+			}
+			part.Remove("play");
+			part.Set("sequence", items);
+			return true;
+		}
+		if (part["pattern"]?.Str is { } name && local.Json?.Get(name) is not null)
+		{
+			foreach (var kind in ContentKeys)
+				if (part[kind] is not null)
+				{
+					Problem($"a part plays a \"pattern\" or its own \"{kind}\", not both", part);
+					return false;
+				}
+			var content = Local(name, part["pattern"], local);
+			if (content is null)
+				return false;
+			var transforms = new JObject();
+			foreach (var key in Transforms)
+				if (part[key] is { } value)
+				{
+					transforms.Set(key, value);
+					part.Remove(key);
+				}
+			Transform(content, transforms, KindOf(content), local.Label, name);
+			part.Remove("pattern");
+			foreach (var member in content.Members)
+				part.Set(member.Key, member.Value);
+		}
+		return true;
+	}
+
+	// One item of a "play" list as a sequence's item: a pattern's name, { "pattern", "times", transforms }, content of its
+	// own, or (where a variation may choose) { "variation", "options": [items] }
+	private JObject? Item(JNode item, LocalPatterns local, bool variationAllowed)
+	{
+		void Problem(string message, JNode? at) =>
+			Problems.Add(new FormatProblem(local.Label, message, at?.Start ?? 0, at?.Length ?? 0));
+		if (item.Str is { } name)
+			return Content(name, item, local);
+		if (!(item is JObject obj))
+		{
+			Problem("a \"play\" item is a pattern's name, { \"pattern\": … }, { \"variation\": …, \"options\": […] } or a part's content", item);
+			return null;
+		}
+		JObject? made;
+		if (obj["variation"] is { } variation)
+		{
+			if (!variationAllowed)
+			{
+				Problem("a variation's option can't be another variation", item);
+				return null;
+			}
+			if (variation.Str is null || !(obj["options"] is JArray options) || options.Values.Count == 0)
+			{
+				Problem("a variation item is { \"variation\": \"fill\", \"options\": [\"fill-1\", \"fill-2\"] }", item);
+				return null;
+			}
+			var written = new JArray().At<JArray>(options);
+			foreach (var option in options.Values)
+			{
+				var content = Item(option, local, false);
+				if (content is null)
+					return null;
+				written.Values.Add(content);
+			}
+			made = new JObject().At<JObject>(obj).Set("variation", variation.Clone()).Set("options", written);
+		}
+		else if (obj["pattern"]?.Str is { } patternName)
+		{
+			made = Content(patternName, obj["pattern"], local);
+			if (made is null)
+				return null;
+			var transforms = new JObject();
+			foreach (var key in Transforms)
+				if (obj[key] is { } value)
+					transforms.Set(key, value);
+			Transform(made, transforms, KindOf(made), local.Label, patternName);
+		}
+		else
+		{
+			made = (JObject)obj.Clone();
+			made.Remove("times");
+			if (!Expand(made, local))
+				return null;
+		}
+		if (obj["times"] is { } times)
+		{
+			if (times.Num is not { } count || !int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1)
+			{
+				Problem("\"times\" is a whole number, 1 or more", times);
+				return null;
+			}
+			if (n > 1)
+				made.Set("times", times.Clone());
+		}
+		return made;
+	}
+
+	// A pattern's content by name, as a part writes it: the song's own first, then the project's
+	private JObject? Content(string name, JNode? at, LocalPatterns local)
+	{
+		if (local.Json?.Get(name) is not null)
+			return Local(name, at, local);
+		string? why = local.Song is null ? $"{name}: read alone, a song plays only its own patterns" : null;
+		var file = local.Song is null ? null : Find(local.Song.Owner, EntryKind.Pattern, name, out why);
+		var content = file is null ? null : Pattern(file, new List<string>());
+		if (content is null)
+		{
+			Problems.Add(new FormatProblem(local.Label, file is null ? $"{why ?? name}: no pattern is called that" : $"the pattern '{name}' can't be played",
+				at?.Start ?? 0, at?.Length ?? 0));
+			return null;
+		}
+		return (JObject)content.Part.Clone();
+	}
+
+	// One of the song's own patterns, its "play" list made a sequence: a copy each time asked
+	private JObject? Local(string name, JNode? at, LocalPatterns local)
+	{
+		void Problem(string message, JNode? where) =>
+			Problems.Add(new FormatProblem(local.Label, message, where?.Start ?? 0, where?.Length ?? 0));
+		if (local.Done.TryGetValue(name, out var done))
+			return (JObject?)done?.Clone();
+		if (local.Chain.Contains(name) || local.Chain.Count >= MaxDepth)
+		{
+			Problem(local.Chain.Contains(name)
+				? $"the song's patterns lead round in a circle: {string.Join(" → ", local.Chain.Concat(new[] { name }))}"
+				: $"the song's patterns are nested more than {MaxDepth} deep", at);
+			return null;
+		}
+		if (!(local.Json!.Get(name) is JObject entry))
+		{
+			Problem($"the song's pattern '{name}' is a part's content: {{ \"line\": \"eighths\", \"notes\": … }}", local.Json.Get(name));
+			local.Done[name] = null;
+			return null;
+		}
+		local.Chain.Add(name);
+		var made = (JObject)entry.Clone();
+		if (!ContentKeys.Concat(new[] { "play", "pattern" }).Any(k => made[k] is not null))
+		{
+			Problem($"the song's pattern '{name}' has no content: a \"line\", \"beat\", \"strum\" or \"play\" list", entry);
+			made = null;
+		}
+		else if (!Expand(made, local))
+			made = null;
+		local.Chain.RemoveAt(local.Chain.Count - 1);
+		local.Done[name] = made;
+		return (JObject?)made?.Clone();
+	}
+
+	// What a part's content is: "beat", "strum" or "line" (a sequence's, its first item's)
+	private static string KindOf(JObject content)
+	{
+		if (content["beat"] is not null)
+			return "beat";
+		if (content["strum"] is not null)
+			return "strum";
+		if (content["sequence"] is JArray items && items.Values.Count > 0 && items.Values[0] is JObject first)
+			return first["variation"] is not null && first["options"] is JArray options && options.Values.Count > 0 && options.Values[0] is JObject option
+				? KindOf(option)
+				: KindOf(first);
+		return "line";
+	}
+
 	private static IEnumerable<string> Rows(JNode content)
 	{
 		if (content["rows"] is JObject rows)
@@ -532,10 +805,10 @@ sealed class Resolver
 	}
 
 	// A reference's transforms applied to a pattern's content as written in (patterns.md §4)
-	private void Transform(JObject content, JObject transforms, string kind, EntryFile song, string pattern)
+	private void Transform(JObject content, JObject transforms, string kind, string label, string pattern)
 	{
 		void Problem(string message, JNode? at, bool warning = false) =>
-			Problems.Add(new FormatProblem(song.Label, message, at?.Start ?? 0, at?.Length ?? 0, warning));
+			Problems.Add(new FormatProblem(label, message, at?.Start ?? 0, at?.Length ?? 0, warning));
 		foreach (var member in transforms.Members)
 		{
 			var allowed = member.Key switch
@@ -658,7 +931,7 @@ sealed class Resolver
 				foreach (var name in Transforms)
 					if (item[name] is { } value)
 						transforms.Set(name, value);
-				Transform(written, transforms, kind!, pattern, item["pattern"]!.Str!);
+				Transform(written, transforms, kind!, pattern.Label, item["pattern"]!.Str!);
 				if (item["times"] is { } times)
 				{
 					if (times.Num is not { } count || !int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1)

@@ -33,6 +33,9 @@ public sealed class Line : Part
 	/// <summary>A line of sixteenth notes.</summary>
 	public static Line Sixteenths(string text) => new(text, Ticks.Sixteenth, false, 0);
 
+	/// <summary>A line of thirty-second notes.</summary>
+	public static Line ThirtySeconds(string text) => new(text, Ticks.ThirtySecond, false, 0);
+
 	/// <summary>A line of eighth-note triplets, three to a beat.</summary>
 	public static Line Triplets(string text) => new(text, Ticks.Triplet, false, 0);
 
@@ -89,10 +92,22 @@ public sealed class Line : Part
 					sounding.Clear();
 					continue;
 			}
-			sounding.Clear();
-			foreach (var note in token.Split('/'))
+			// Tied in (-5): the same notes as are sounding just carry on, as a hold; else they are struck, carrying on
+			// what the track still sounds from the part before, if it does
+			var tied = token.Length > 1 && token[0] == '-';
+			var body = tied ? token[1..] : token;
+			var parsed = body.Split('/').Select(note => ParseNote(note.Length == 0 ? body : note, tick, column, bar) with { TieIn = tied }).ToList();
+			if (tied && sounding.Count == parsed.Count
+				&& parsed.TrueForAll(n => sounding.Exists(at => (notes[at].Degree, notes[at].Octave, notes[at].Accidental) == (n.Degree, n.Octave, n.Accidental))))
 			{
-				notes.Add(ParseNote(note.Length == 0 ? token : note, tick, column, bar));
+				foreach (var at in sounding)
+					notes[at] = notes[at] with { Length = notes[at].Length + _step, Slide = parsed[0].Slide };
+				continue;
+			}
+			sounding.Clear();
+			foreach (var note in parsed)
+			{
+				notes.Add(note);
 				sounding.Add(notes.Count - 1);
 			}
 		}
@@ -132,7 +147,7 @@ public sealed class Line : Part
 		return new RawNote(tick, _step, degree, octave, accidental, velocity, slide);
 	}
 
-	internal readonly record struct RawNote(int Tick, int Length, int Degree, int Octave, int Accidental, float Velocity, bool Slide);
+	internal readonly record struct RawNote(int Tick, int Length, int Degree, int Octave, int Accidental, float Velocity, bool Slide, bool TieIn = false);
 
 	internal sealed class Parsed(Line line, int lengthTicks, RawNote[] notes) : ParsedPart(lengthTicks)
 	{
@@ -156,6 +171,9 @@ public sealed class Line : Part
 				}
 				var length = Math.Min(note.Length, limit - tick);
 				var pitch = context.Scale.Degree(degree, context.TrackOctave + note.Octave + line._shift, accidental);
+				// A sliding note that runs to its pass's end (or the section's) is tied out: it waits there for the next part,
+				// or the next pass, to carry it on
+				var tieOut = note.Slide && (note.Tick + note.Length >= LengthTicks || tick + note.Length >= limit);
 				into.Add(new SongEvent
 				{
 					Tick = tick,
@@ -164,7 +182,7 @@ public sealed class Line : Part
 					Note = pitch.Midi,
 					Piece = -1,
 					Velocity = note.Velocity,
-
+					Tie = (byte)((note.TieIn ? SongEvent.TieIn : 0) | (tieOut ? SongEvent.TieOut : 0)),
 				});
 			}
 		}
