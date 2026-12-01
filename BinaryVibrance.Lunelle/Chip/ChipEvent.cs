@@ -19,4 +19,6 @@ internal struct ChipEvent
 	public int PieceIndex;
 	public object? Payload;     // an instrument added: its ChipInstrumentState
 	public int GainSlot;        // a note on or hit: 1 + a slot of ChipCore.GainSlots its voice follows; 0, the default, for none
+	public int Lane;            // a note on or hit: 0 a part's own note; above 0 a copy's (a mono patch keeps a voice a lane)
+	public float CopyGain;      // a copy's gain against its note's (linear); a lane 0 note's is 1, whatever this says
 }

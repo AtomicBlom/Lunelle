@@ -10,4 +10,5 @@ internal enum ChipEventKind : byte
 	Macro,
 	AllOff,
 	ReplaceInstrument,
+	Extend,             // a note tied on: the voice playing NoteId gated on for Frames more, no new attack; else a note on
 }

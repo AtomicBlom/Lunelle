@@ -12,4 +12,8 @@ internal sealed class CompiledPlacement
 	public int LevelSlot { get; init; } = -1;
 	public int GainSlot { get; init; } = -1;
 	public bool OnPhrase { get; init; }
+	// Its lead-in's events, in ticks from the start of the bar before its section (empty: none), and the tick of the first,
+	// from which it takes its track's notes in that bar
+	public SongEvent[] LeadIn { get; init; } = [];
+	public int LeadInFrom { get; init; }
 }

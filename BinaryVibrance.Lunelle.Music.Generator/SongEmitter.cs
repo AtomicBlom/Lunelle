@@ -34,6 +34,9 @@ internal sealed class SongEmitter(MusicContext context)
 
 	private readonly ConditionCode _conditions = new(context);
 
+	// The song's variations by name: the variable each is, and its options (a "variation" item chooses by one)
+	private readonly Dictionary<string, (string Var, int Options)> _variations = new();
+
 	/// <summary>The class for the song file <paramref name="root"/> (from <paramref name="fileName"/>), in its namespace.</summary>
 	/// <exception cref="FormatError">The file says something that isn't a song.</exception>
 	public string Class(JNode root, string fileName, string space, IReadOnlyList<string>? own = null)
@@ -84,7 +87,8 @@ internal sealed class SongEmitter(MusicContext context)
 
 		if (root["rolls"] is { } oldRolls)
 			throw new FormatError("\"rolls\" are \"variations\" now: { \"name\": \"fill\", \"options\": 3 } each, chosen in conditions with \"fill is 2\"", oldRolls);
-		var variations = new Dictionary<string, (string Var, int Options)>();
+		var variations = _variations;
+		variations.Clear();
 		foreach (var variation in root["variations"]?.Items ?? [])
 		{
 			var variationName = variation["name"]?.Str ?? throw new FormatError("a variation has a \"name\" (\"fill\")", variation);
@@ -180,6 +184,60 @@ internal sealed class SongEmitter(MusicContext context)
 			}
 		}
 		body.AddRange(macroLines);
+		// Note effects once every track has its variable, as a copy can go to one made later
+		const string Music = "global::BinaryVibrance.Lunelle.Music";
+		string Time(JNode at)
+		{
+			var text = at["time"]?.Str ?? throw new FormatError("a copy has a \"time\" (\"1/16\", \"25ms\")", at);
+			return System.Text.RegularExpressions.Regex.IsMatch(text, @"^\s*(\d+(\.\d+)?m?s|\d+/\d+[.t]?)\s*$")
+				? Code.Quote(text)
+				: throw new FormatError($"\"{text}\" isn't a time: \"25ms\", \"0.1s\", or a division of a note, \"1/16\", \"3/16\", \"1/8.\" (dotted) or \"1/8t\" (a triplet)", at["time"]!);
+		}
+		string Setting(string method, JNode value) => value.Num is { } number
+			? $".{method}({Code.F(number)})"
+			: value["follow"]?.Str is { } follow
+				? $".{method}({LevelCue(follow, value)}, {Code.F(value["from"]?.Num ?? "0")}, {Code.F(value["to"]?.Num ?? "0")})"
+				: throw new FormatError("a copy's setting is a number or follows a cue ({ \"follow\": \"intensity\", \"from\": -12, \"to\": 0 })", value);
+		foreach (var track in root["tracks"]?.Items ?? [])
+		{
+			var v = tracks[track["name"]!.Str!];
+			foreach (var effect in track["noteEffects"]?.Items ?? [])
+				switch (effect["fx"]?.Str)
+				{
+					case "humanise":
+						body.Add($"{v}.Humanise({Code.F(effect["ms"]?.Num ?? "0")}, {Code.F(effect["velocity"]?.Num ?? "0")});");
+						break;
+					case "double" when effect["repeats"]?.Num is { } repeats:
+						var pans = (effect["pan"]?.Items ?? []).Select(p => ", " + Code.F(p.Num ?? throw new FormatError("an echo's pans are numbers", p)));
+						body.Add($"{v}.Repeats({Music}.NoteTime.Parse({Time(effect)}), {repeats}, {Code.F(effect["fade"]?.Num ?? "-6")}{string.Concat(pans)});");
+						break;
+					case "double":
+						var copies = (effect["copies"]?.Items ?? []).Select(copy =>
+						{
+							var made = new StringBuilder($"{Music}.NoteCopy.At({Time(copy)})");
+							if (copy["level"] is { } level)
+								made.Append(Setting("Level", level));
+							if (copy["velocity"]?.Num is { } velocity)
+								made.Append($".Velocity({Code.F(velocity)})");
+							if (copy["cents"] is { } cents)
+								made.Append(Setting("Cents", cents));
+							if (copy["transpose"]?.Num is { } transpose)
+								made.Append($".Transpose({transpose})");
+							if (copy["pan"] is { } pan)
+								made.Append(Setting("Pan", pan));
+							if (copy["to"] is { } to)
+								made.Append($".To({(to.Str is { } toName && tracks.TryGetValue(toName, out var tv) ? tv : throw new FormatError($"a copy goes to track {to}, which isn't one", to))}"
+									+ (copy["warn"] is JBool { Value: false } ? ", false)" : ")"));
+							return made.ToString();
+						}).ToList();
+						if (copies.Count == 0)
+							throw new FormatError("a double has \"copies\", or \"repeats\" a \"time\" apart", effect);
+						body.Add($"{v}.Double({string.Join(", ", copies)});");
+						break;
+					default:
+						throw new FormatError("a note effect is a \"double\" or \"humanise\"", effect["fx"] ?? effect);
+				}
+		}
 
 		var partials = new List<string>();
 		var declared = new HashSet<string>();
@@ -225,6 +283,8 @@ internal sealed class SongEmitter(MusicContext context)
 					play.Append(".OnPhrase()");
 				if (part["endWith"] is JObject fill)
 					play.Append($".EndWith({Part(fill, partials, declared)})");
+				if (part["leadIn"] is JObject leadIn)
+					play.Append($".LeadIn({Part(leadIn, partials, declared)})");
 				if (part["name"]?.Str is { } placementName)
 					play.Append($".Named({Code.Quote(placementName)})");
 				body.Add(play + ";");
@@ -319,9 +379,20 @@ internal sealed class SongEmitter(MusicContext context)
 		return made;
 	}
 
-	// A line, a beat, a strum, code, or a "sequence" of them played one after another
+	// A line, a beat, a strum, code, a "sequence" of them played one after another, or the option of them a "variation"
+	// picked
 	private string Content(JNode part, List<string> partials, HashSet<string> declared)
 	{
+		if (part["variation"] is { } variationNode)
+		{
+			var variationName = variationNode.Str ?? throw new FormatError("a variation item names its \"variation\"", variationNode);
+			if (!_variations.TryGetValue(variationName, out var variation))
+				throw new FormatError($"no variation is named '{variationName}'", variationNode);
+			var options = part["options"]?.Items ?? [];
+			if (options.Count != variation.Options)
+				throw new FormatError($"the variation '{variationName}' has {variation.Options} options, and this item {options.Count}: one each", part);
+			return $"Part.Choose({variation.Var}, {string.Join(", ", options.Select(option => Part(option, partials, declared)))})";
+		}
 		if (part["sequence"] is { } sequence)
 		{
 			var items = sequence.Items.Select(item => $"({Part(item, partials, declared)}, {item["times"]?.Num ?? "1"})").ToList();
@@ -370,8 +441,9 @@ internal sealed class SongEmitter(MusicContext context)
 		"quarters" => "Quarters",
 		"eighths" => "Eighths",
 		"sixteenths" => "Sixteenths",
+		"thirty-seconds" => "ThirtySeconds",
 		"triplets" => "Triplets",
-		_ => throw new FormatError($"{step} isn't a step (quarters, eighths, sixteenths or triplets)", step),
+		_ => throw new FormatError($"{step} isn't a step (quarters, eighths, sixteenths, thirty-seconds or triplets)", step),
 	};
 
 	private static string StepTicks(string step, JNode where) => step switch
@@ -379,8 +451,9 @@ internal sealed class SongEmitter(MusicContext context)
 		"quarters" => "Quarter",
 		"eighths" => "Eighth",
 		"sixteenths" => "Sixteenth",
+		"thirty-seconds" => "ThirtySecond",
 		"triplets" => "Triplet",
-		_ => throw new FormatError($"\"{step}\" isn't a step (quarters, eighths, sixteenths or triplets)", where),
+		_ => throw new FormatError($"\"{step}\" isn't a step (quarters, eighths, sixteenths, thirty-seconds or triplets)", where),
 	};
 
 	private static string ScaleCode(JNode scale)

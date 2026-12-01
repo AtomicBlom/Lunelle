@@ -28,6 +28,9 @@ public sealed class Beat : Part
 	/// <summary>A beat of sixteenth notes.</summary>
 	public static Beat Sixteenths(params (DrumPiece Piece, string Pattern)[] rows) => new(rows, Ticks.Sixteenth);
 
+	/// <summary>A beat of thirty-second notes: rolls and flams.</summary>
+	public static Beat ThirtySeconds(params (DrumPiece Piece, string Pattern)[] rows) => new(rows, Ticks.ThirtySecond);
+
 	/// <summary>A beat of eighth-note triplets.</summary>
 	public static Beat Triplets(params (DrumPiece Piece, string Pattern)[] rows) => new(rows, Ticks.Triplet);
 

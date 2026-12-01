@@ -128,6 +128,9 @@ internal sealed class ChipCore
 			case ChipEventKind.NoteOn:
 				NoteOn(in e);
 				break;
+			case ChipEventKind.Extend:
+				Extend(in e);
+				break;
 			case ChipEventKind.NoteOff:
 				foreach (var voice in _voices)
 				{
@@ -171,14 +174,28 @@ internal sealed class ChipCore
 	{
 		if (_instruments[e.Instrument] is not { Patch: { } patch } instrument || instrument.Muted)
 			return;
+		// A mono patch keeps a voice a lane: a part's note moves its own, and each copy the one its copies play on
 		if (patch.Mono)
 			foreach (var voice in _voices)
-				if (voice.Active && voice.Instrument == instrument && voice.FadeStep == 0f)
+				if (voice.Active && voice.Instrument == instrument && voice.Lane == e.Lane && voice.FadeStep == 0f)
 				{
 					voice.Move(in e, GateFrames(in e));
 					return;
 				}
 		Begin(instrument, patch, in e, null);
+	}
+
+	// A note tied on from the part before: the voice still playing it gated on for its new length, with no new attack; one
+	// already let go (stolen, or its part stopped) is struck again
+	private void Extend(in ChipEvent e)
+	{
+		foreach (var voice in _voices)
+			if (voice.Active && voice.NoteId == e.NoteId && voice.InstrumentIndex == e.Instrument && !voice.Released && voice.FadeStep == 0f)
+			{
+				voice.GateFrames = GateFrames(in e);
+				return;
+			}
+		NoteOn(in e);
 	}
 
 	private void Hit(in ChipEvent e)
@@ -216,20 +233,25 @@ internal sealed class ChipCore
 			return;
 		}
 
-		// None free: the one released longest, else the oldest, among those not already fading out for another note
+		// None free: a copy's voice before a part's own note's (an echo is missed far less than a snare); then the one
+		// released longest, else the oldest, among those not already fading out for another note. A copy only ever takes
+		// another copy's voice
 		ChipVoice? victim = null;
 		foreach (var voice in _voices)
 		{
-			if (voice.HasPending)
+			if (voice.HasPending || (e.Lane > 0 && voice.Lane == 0))
 				continue;
 			if (victim is null
-				|| (voice.Released && (!victim.Released || voice.ReleasedOrder < victim.ReleasedOrder))
-				|| (!voice.Released && !victim.Released && voice.Order < victim.Order))
+				|| (voice.Lane > 0 && victim.Lane == 0)
+				|| ((voice.Lane > 0) == (victim.Lane > 0)
+					&& ((voice.Released && (!victim.Released || voice.ReleasedOrder < victim.ReleasedOrder))
+						|| (!voice.Released && !victim.Released && voice.Order < victim.Order))))
 				victim = voice;
 		}
 		if (victim is null)
 		{
-			// Every voice already fading out for another note: this one is lost, and counted
+			// Every voice already fading out for another note, or a copy with only parts' notes to take: this one is lost,
+			// and counted
 			_droppedNotes++;
 			return;
 		}

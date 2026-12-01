@@ -86,10 +86,21 @@ public class MusicGeneratorTests
 		  "patches": { "bright-pluck": { "base": "pluck", "set": { "filter.cutoff": 3600 } } },
 		  "groups": [{ "name": "amp", "effects": [{ "fx": "distortion", "driveDb": 18, "toneHz": 3500, "cabinet": "fourByTwelve" }] }],
 		  "variations": [{ "name": "fill", "options": 3, "pick": "random", "weights": [2, 1, 1] }, { "name": "counter", "options": 2, "pick": "cycle" }],
+		  "patterns": {
+		    "hook": { "line": "quarters", "notes": "1 3 5 3" },
+		    "hook-a": { "line": "quarters", "notes": "5 . . ." },
+		    "hook-b": { "line": "quarters", "notes": "6 . . ." },
+		    "pickup": { "line": "quarters", "notes": ". . . 7" }
+		  },
 		  "tracks": [
 		    { "name": "drums", "kit": "general", "level": -6, "humanise": { "ms": 4, "velocity": 0.1 } },
-		    { "name": "lead", "patch": "pluck", "group": "amp", "octave": 5, "pan": -0.2, "macros": [{ "macro": "bright", "follow": "intensity", "from": 0.2, "to": 0.9 }] },
-		    { "name": "keys", "patch": "lunelle:keys/electric-piano" },
+		    { "name": "lead", "patch": "pluck", "group": "amp", "octave": 5, "pan": -0.2, "macros": [{ "macro": "bright", "follow": "intensity", "from": 0.2, "to": 0.9 }],
+		      "noteEffects": [{ "fx": "double", "time": "1/8", "repeats": 3, "fade": -6, "pan": [-0.6, 0.6] }] },
+		    { "name": "keys", "patch": "lunelle:keys/electric-piano",
+		      "noteEffects": [
+		        { "fx": "double", "copies": [{ "time": "1/64", "cents": 4, "pan": -0.6 }, { "time": "3/16", "level": { "follow": "intensity", "from": -24, "to": -6 }, "velocity": 0.8, "transpose": 12, "to": "solo", "warn": false }] },
+		        { "fx": "humanise", "ms": 3, "velocity": 0.05 }
+		      ] },
 		    { "name": "solo", "patch": "bright-pluck" }
 		  ],
 		  "sections": [
@@ -107,7 +118,8 @@ public class MusicGeneratorTests
 		      "name": "chorus", "bars": 2, "chords": "III | VII",
 		      "parts": [
 		        { "track": "lead", "strum": "eighths", "notes": "D.DU .UDU", "voicing": "triad", "when": "(intensity < 0.2 or mood is Calm)" },
-		        { "track": "solo", "name": "half the time", "line": "quarters", "notes": "1 . 5 .", "when": "fill is 2 or counter is 1", "velocity": 0.8 }
+		        { "track": "solo", "name": "half the time", "line": "quarters", "notes": "1 . 5 .", "when": "fill is 2 or counter is 1", "velocity": 0.8 },
+		        { "track": "keys", "play": ["hook", { "variation": "counter", "options": ["hook-a", "hook-b"] }], "leadIn": "pickup" }
 		      ],
 		      "exits": [{ "when": "pass < 2", "then": "chorus" }, { "then": "verse" }]
 		    }
@@ -221,6 +233,9 @@ public class MusicGeneratorTests
 		songCode.ShouldContain("Fx.Distortion(driveDb: 18f, toneHz: 3500f, cabinet: global::BinaryVibrance.Sirrow.Effects.Cabinet.FourByTwelve)");
 		songCode.ShouldContain("Part.Sequence((Line.Quarters(\"1 3 5 3\"), 1), (Line.Quarters(\"5 . . .\").Velocity(0.5f), 1))");
 		songCode.ShouldContain("Patches.Lunelle.Keys.ElectricPiano");
+		// The song's own patterns, written in where they play: a variation's options, and a lead-in
+		songCode.ShouldContain("Part.Choose(counter, Line.Quarters(\"5 . . .\"), Line.Quarters(\"6 . . .\"))");
+		songCode.ShouldContain(".LeadIn(Line.Quarters(\". . . 7\"))");
 		// The song's own patch, its alone
 		songCode.ShouldContain("private static Patch OwnBrightPluck => Patch.Build(\"bright-pluck\", p =>");
 

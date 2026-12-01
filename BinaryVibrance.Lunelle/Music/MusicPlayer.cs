@@ -144,7 +144,7 @@ public sealed class MusicPlayer : IDisposable
 			?? throw new ArgumentException($"Placement '{placement.Name}' isn't in its song as compiled.", nameof(placement));
 		var events = new List<PatternEvent>();
 		foreach (var e in part.Events)
-			if (e.Tick < part.LoopTicks)
+			if (e.Tick < part.LoopTicks && Picked(in e, compiled))
 				events.Add(new PatternEvent(e.Tick, e.Length, e.Note, e.Piece, e.Velocity));
 		return new PlacementPattern(part.LoopTicks, compiled.TicksPerBar, compiled.Tracks[part.Track].Kit, events);
 	}
@@ -154,16 +154,49 @@ public sealed class MusicPlayer : IDisposable
 	/// in the scale playing (or <paramref name="scale"/>, or its song's, when its song isn't the one playing). For a tool
 	/// drawing a lane; it allocates, so not for every frame.
 	/// </summary>
-	public SectionPattern SectionPatternOf(Placement placement, Scale? scale = null)
+	public SectionPattern SectionPatternOf(Placement placement, Scale? scale = null) => SectionPatternOf(placement, scale, -1, 0);
+
+	/// <summary>
+	/// What <paramref name="placement"/> plays through its whole section when <paramref name="variation"/> has picked
+	/// <paramref name="option"/> (from 1): its variation items (<see cref="Part.Choose"/>) by that variation playing that
+	/// option, and by any other its pick. For a tool drawing each option of a part apart.
+	/// </summary>
+	/// <exception cref="ArgumentException">The variation isn't the placement's song's.</exception>
+	public SectionPattern SectionPatternOf(Placement placement, Variation variation, int option, Scale? scale = null)
+	{
+		ArgumentNullException.ThrowIfNull(placement);
+		ArgumentNullException.ThrowIfNull(variation);
+		var slot = placement.Section.Song.Variations.ToList().IndexOf(variation);
+		if (slot < 0)
+			throw new ArgumentException($"The variation '{variation.Name}' isn't the song's.", nameof(variation));
+		return SectionPatternOf(placement, scale, slot, option);
+	}
+
+	private SectionPattern SectionPatternOf(Placement placement, Scale? scale, int slot, int option)
 	{
 		ArgumentNullException.ThrowIfNull(placement);
 		var (compiled, section, part) = Compiled(placement, scale);
 		var events = new List<PatternEvent>(part.Events.Length);
 		foreach (var e in part.Events)
-			events.Add(new PatternEvent(e.Tick, e.Length, e.Note, e.Piece, e.Velocity));
+			if (e.Choice - 1 == slot && slot >= 0 ? e.Option == option : Picked(in e, compiled))
+				events.Add(new PatternEvent(e.Tick, e.Length, e.Note, e.Piece, e.Velocity));
 		var fill = placement.Fill is null ? -1 : section.LengthTicks - compiled.TicksPerBar;
-		return new SectionPattern(section.LengthTicks, part.LoopTicks, fill, compiled.TicksPerBar, compiled.Tracks[part.Track].Kit, events);
+		var leadIn = new List<PatternEvent>(part.LeadIn.Length);
+		foreach (var e in part.LeadIn)
+			if (e.Choice - 1 == slot && slot >= 0 ? e.Option == option : Picked(in e, compiled))
+				leadIn.Add(new PatternEvent(e.Tick, e.Length, e.Note, e.Piece, e.Velocity));
+		return new SectionPattern(section.LengthTicks, part.LoopTicks, fill, compiled.TicksPerBar, compiled.Tracks[part.Track].Kit, events)
+		{
+			LeadIn = leadIn,
+		};
 	}
+
+	// Whether a part's event is drawn: always, unless it is in an option of a variation item (Part.Choose) other than the
+	// one picked, the live pick while its song plays and option 1 while it doesn't
+	private bool Picked(in SongEvent e, CompiledSong compiled) =>
+		e.Choice == 0 || e.Option == (Current is { } state && state.Song == compiled
+			? (int)MathF.Round(Volatile.Read(ref state.Cues[e.Choice - 1]))
+			: 1);
 
 	/// <summary>
 	/// Where <paramref name="placement"/>'s part is now: which pass of it, of how many, and the tick within that pass, or

@@ -81,6 +81,8 @@ internal sealed class ChipVoice
 	public int GainSlot;          // 1 + a slot of the core's GainSlots, or 0 for none
 	public float SlotGain;        // the slot's value the last block used; below 0 before the first
 	public float LastPeak;        // the loudest of its last block, after its gain, before pan and the group's effects
+	public int Lane;              // 0 a part's own note; above 0 a copy's, which goes first when voices run out
+	public float CopyGain = 1f;   // a copy's gain against its note's
 
 	public bool HasPending;
 	public ChipEvent Pending;     // the note a stolen voice starts once faded
@@ -110,6 +112,8 @@ internal sealed class ChipVoice
 		Take = take;
 		InstrumentIndex = e.Instrument;
 		GainSlot = e.GainSlot;
+		Lane = e.Lane;
+		CopyGain = e.Lane > 0 ? e.CopyGain : 1f;
 		SlotGain = -1f;
 		LastPeak = 0f;
 		_lastNote = float.NaN;
@@ -431,7 +435,7 @@ internal sealed class ChipVoice
 
 		var driveGain = 1f + 8f * Math.Clamp(drive, 0f, 1f);
 		var driveNorm = 1f / MathF.Sqrt(driveGain);
-		var gain = Velocity * Velocity * _patchGain * gainScale * Instrument.Gain;
+		var gain = Velocity * Velocity * _patchGain * gainScale * Instrument.Gain * CopyGain;
 		if (patch.TremoloDepth > 0f && patch.TremoloHz > 0f)
 		{
 			_tremolo.Set(patch.TremoloHz * n, rate);

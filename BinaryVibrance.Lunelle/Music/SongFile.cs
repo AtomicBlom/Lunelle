@@ -133,8 +133,14 @@ public static class SongFile
 			json["level"] = track.GainDb;
 		if (track.PanValue != 0f)
 			json["pan"] = track.PanValue;
-		if (track.HumaniseMs != 0f || track.HumaniseVelocity != 0f)
+		// Its looseness where it comes first among the note effects (as it always has); else in its place among them
+		var loose = track.HumaniseMs != 0f || track.HumaniseVelocity != 0f;
+		var effects = track.NoteEffects.Where(e => e is NoteDouble || loose).ToList();
+		if (loose && (effects.Count == 0 || effects[0] is NoteHumanise))
+		{
 			json["humanise"] = new JsonObject { ["ms"] = track.HumaniseMs, ["velocity"] = track.HumaniseVelocity };
+			effects.Remove(NoteHumanise.Instance);
+		}
 		if (track.SwingRatio != 0.5f || track.SwingStep != Ticks.Eighth)
 			json["swing"] = new JsonObject { ["ratio"] = track.SwingRatio, ["step"] = StepName(track.SwingStep) };
 		if (track.Macros.Count > 0)
@@ -151,8 +157,53 @@ public static class SongFile
 					macro["set"] = m.From;
 				return macro;
 			})]);
+		if (effects.Count > 0)
+			json["noteEffects"] = new JsonArray([.. effects.Select(e => e is NoteDouble d
+				? DoubleJson(d)
+				: new JsonObject { ["fx"] = "humanise", ["ms"] = track.HumaniseMs, ["velocity"] = track.HumaniseVelocity })]);
 		return json;
 	}
+
+	// A double as a file writes it: the shorthand it was written as (repeats a time apart, fading, panned in turn), or
+	// its copies, each setting left out where it's the note's own
+	private static JsonObject DoubleJson(NoteDouble d)
+	{
+		var json = new JsonObject { ["fx"] = "double" };
+		if (d.Repeats > 0)
+		{
+			json["time"] = d.Every.ToString();
+			json["repeats"] = d.Repeats;
+			json["fade"] = d.FadeDb;
+			if (d.Pans.Count > 0)
+				json["pan"] = new JsonArray([.. d.Pans.Select(p => (JsonNode)p)]);
+			return json;
+		}
+		json["copies"] = new JsonArray([.. d.Copies.Select(c =>
+		{
+			var copy = new JsonObject { ["time"] = c.Time.ToString() };
+			if (c.LevelDb != default)
+				copy["level"] = ValueJson(c.LevelDb);
+			if (c.VelocityScale != 1f)
+				copy["velocity"] = c.VelocityScale;
+			if (c.CentsValue != default)
+				copy["cents"] = ValueJson(c.CentsValue);
+			if (c.Semitones != 0)
+				copy["transpose"] = c.Semitones;
+			if (c.PanValue is { } pan)
+				copy["pan"] = ValueJson(pan);
+			if (c.Target is { } to)
+			{
+				copy["to"] = to.Name;
+				if (!c.WarnOnTarget)
+					copy["warn"] = false;
+			}
+			return (JsonNode)copy;
+		})]);
+		return json;
+	}
+
+	private static JsonNode ValueJson(CopyValue value) =>
+		value.Cue is { } cue ? new JsonObject { ["follow"] = cue.Name, ["from"] = value.From, ["to"] = value.To } : value.From;
 
 	private static JsonNode MacroJson(Macro macro, SongNames names) => names.Macro(macro) is { } name ? name : macro.Id;
 
@@ -208,6 +259,8 @@ public static class SongFile
 			json["onPhrase"] = true;
 		if (placement.FillPart is { } fill)
 			json["endWith"] = ToJson(fill);
+		if (placement.LeadInPart is { } leadIn)
+			json["leadIn"] = ToJson(leadIn);
 		return json;
 	}
 
@@ -254,6 +307,12 @@ public static class SongFile
 						return (JsonNode)json;
 					})]),
 				};
+			case PartChoice choice:
+				return new JsonObject
+				{
+					["variation"] = choice.Variation.Name,
+					["options"] = new JsonArray([.. choice.Options.Select(option => (JsonNode)ToJson(option))]),
+				};
 			default:
 				throw new NotSupportedException($"A part a file can't say: {part.GetType().Name}.");
 		}
@@ -264,6 +323,7 @@ public static class SongFile
 		Ticks.Quarter => "quarters",
 		Ticks.Eighth => "eighths",
 		Ticks.Sixteenth => "sixteenths",
+		Ticks.ThirtySecond => "thirty-seconds",
 		Ticks.Triplet => "triplets",
 		_ => throw new NotSupportedException($"A step of {step} ticks, which a file can't say."),
 	};
@@ -273,8 +333,9 @@ public static class SongFile
 		"quarters" => Ticks.Quarter,
 		"eighths" => Ticks.Eighth,
 		"sixteenths" => Ticks.Sixteenth,
+		"thirty-seconds" => Ticks.ThirtySecond,
 		"triplets" => Ticks.Triplet,
-		_ => throw new FormatException($"Song '{song}': \"{name}\" isn't a step (quarters, eighths, sixteenths or triplets)."),
+		_ => throw new FormatException($"Song '{song}': \"{name}\" isn't a step (quarters, eighths, sixteenths, thirty-seconds or triplets)."),
 	};
 
 	/// <summary>The song a file holds, built with its names bound by <paramref name="bindings"/>.</summary>
@@ -284,6 +345,10 @@ public static class SongFile
 	{
 		ArgumentNullException.ThrowIfNull(json);
 		ArgumentNullException.ThrowIfNull(bindings);
+		// Read alone, a song's own patterns and "play" lists are written in here, as a project's resolver writes them
+		if (json.Contains("\"patterns\"", StringComparison.Ordinal) || json.Contains("\"play\"", StringComparison.Ordinal)
+			|| json.Contains("\"leadIn\"", StringComparison.Ordinal) || json.Contains("\"endWith\"", StringComparison.Ordinal))
+			json = OwnPatterns(json);
 		using var document = PatchFile.Parse(json);
 		var root = document.RootElement;
 		var format = PatchFile.String(root, "format");
@@ -393,6 +458,71 @@ public static class SongFile
 					made.Set(PatchFile.Float(macro, "set") ?? throw Error($"track '{trackName}': a macro follows a cue or is \"set\""));
 			}
 		}
+		// Note effects once every track is made, as a copy can go to one later in the file
+		foreach (var element in PatchFile.Array(root, "tracks"))
+		{
+			var trackName = PatchFile.String(element, "name")!;
+			var track = tracks[trackName];
+			foreach (var effect in PatchFile.Array(element, "noteEffects"))
+				try
+				{
+					switch (PatchFile.String(effect, "fx"))
+					{
+						case "humanise":
+							track.Humanise(PatchFile.Float(effect, "ms") ?? 0f, PatchFile.Float(effect, "velocity") ?? 0f);
+							break;
+						case "double" when effect.TryGetProperty("repeats", out var repeats):
+							track.Repeats(TimeOf(effect, trackName), repeats.GetInt32(), PatchFile.Float(effect, "fade") ?? -6f,
+								[.. PatchFile.Array(effect, "pan").Select(p => p.GetSingle())]);
+							break;
+						case "double":
+							track.Double([.. PatchFile.Array(effect, "copies").Select(c => CopyOf(c, trackName))]);
+							break;
+						case var other:
+							throw Error($"track '{trackName}' has a note effect \"{other}\": \"double\" or \"humanise\"");
+					}
+				}
+				catch (ArgumentException e)
+				{
+					throw Error($"track '{trackName}': {e.Message.Split(" (Parameter")[0]}");
+				}
+		}
+		NoteTime TimeOf(JsonElement element, string trackName)
+		{
+			var time = PatchFile.String(element, "time") ?? throw Error($"track '{trackName}': a copy has a \"time\" (\"1/16\", \"25ms\")");
+			try
+			{
+				return NoteTime.Parse(time);
+			}
+			catch (FormatException e)
+			{
+				throw Error($"track '{trackName}': {e.Message.TrimEnd('.')}");
+			}
+		}
+		NoteCopy CopyOf(JsonElement element, string trackName)
+		{
+			var copy = NoteCopy.At(TimeOf(element, trackName));
+			Cue Follows(JsonElement value) => PatchFile.String(value, "follow") is { } follow
+				? Cue(follow) as Cue ?? throw Error($"track '{trackName}': a copy follows {NotALevel(follow)}")
+				: throw Error($"track '{trackName}': a copy's setting is a number or follows a cue ({{ \"follow\": \"intensity\", \"from\": -12, \"to\": 0 }})");
+			if (element.TryGetProperty("level", out var level))
+				copy = level.ValueKind == JsonValueKind.Number ? copy.Level(level.GetSingle())
+					: copy.Level(Follows(level), PatchFile.Float(level, "from") ?? 0f, PatchFile.Float(level, "to") ?? 0f);
+			if (PatchFile.Float(element, "velocity") is { } velocity)
+				copy = copy.Velocity(velocity);
+			if (element.TryGetProperty("cents", out var cents))
+				copy = cents.ValueKind == JsonValueKind.Number ? copy.Cents(cents.GetSingle())
+					: copy.Cents(Follows(cents), PatchFile.Float(cents, "from") ?? 0f, PatchFile.Float(cents, "to") ?? 0f);
+			if (element.TryGetProperty("transpose", out var transpose))
+				copy = copy.Transpose(transpose.GetInt32());
+			if (element.TryGetProperty("pan", out var pan))
+				copy = pan.ValueKind == JsonValueKind.Number ? copy.Pan(pan.GetSingle())
+					: copy.Pan(Follows(pan), PatchFile.Float(pan, "from") ?? 0f, PatchFile.Float(pan, "to") ?? 0f);
+			if (PatchFile.String(element, "to") is { } to)
+				copy = copy.To(tracks.TryGetValue(to, out var target) ? target : throw Error($"track '{trackName}': a copy goes to track '{to}', which isn't one"),
+					!element.TryGetProperty("warn", out var warn) || warn.ValueKind != JsonValueKind.False);
+			return copy;
+		}
 		SongTrack Track(JsonElement element, string where) =>
 			PatchFile.String(element, "track") is { } trackName && tracks.TryGetValue(trackName, out var track)
 				? track
@@ -412,9 +542,25 @@ public static class SongFile
 			return part;
 		}
 
-		// A line, a beat, a strum, code, or a "sequence" of them played one after another
+		// A line, a beat, a strum, code, a "sequence" of them played one after another, or the option of them a "variation"
+		// picked
 		Part ContentOf(JsonElement element, string where)
 		{
+			if (PatchFile.String(element, "variation") is { } variationName)
+			{
+				var variation = song.Variations.FirstOrDefault(v => v.Name == variationName)
+					?? throw Error($"{where}: no variation is named '{variationName}'");
+				if (!element.TryGetProperty("options", out var options) || options.ValueKind != JsonValueKind.Array)
+					throw Error($"{where}: the variation '{variationName}' chooses between \"options\"");
+				try
+				{
+					return Part.Choose(variation, [.. options.EnumerateArray().Select(option => PartOf(option, where))]);
+				}
+				catch (ArgumentException e)
+				{
+					throw Error($"{where}: {e.Message}");
+				}
+			}
 			if (element.TryGetProperty("sequence", out var sequence))
 			{
 				var items = new List<(Part, int)>();
@@ -437,6 +583,7 @@ public static class SongFile
 					Ticks.Quarter => Line.Quarters(notes),
 					Ticks.Eighth => Line.Eighths(notes),
 					Ticks.Sixteenth => Line.Sixteenths(notes),
+					Ticks.ThirtySecond => Line.ThirtySeconds(notes),
 					_ => Line.Triplets(notes),
 				};
 				if (PatchFile.Bool(element, "overChords"))
@@ -454,8 +601,9 @@ public static class SongFile
 				{
 					Ticks.Eighth => Beat.Eighths(rows),
 					Ticks.Sixteenth => Beat.Sixteenths(rows),
+					Ticks.ThirtySecond => Beat.ThirtySeconds(rows),
 					Ticks.Triplet => Beat.Triplets(rows),
-					_ => throw Error($"{where}: a beat is in eighths, sixteenths or triplets"),
+					_ => throw Error($"{where}: a beat is in eighths, sixteenths, thirty-seconds or triplets"),
 				};
 			}
 			if (PatchFile.String(element, "strum") is { } strumStep)
@@ -466,7 +614,8 @@ public static class SongFile
 					Ticks.Quarter => Strum.Quarters(notes),
 					Ticks.Eighth => Strum.Eighths(notes),
 					Ticks.Sixteenth => Strum.Sixteenths(notes),
-					_ => throw Error($"{where}: a strum is in quarters, eighths or sixteenths"),
+					Ticks.ThirtySecond => Strum.ThirtySeconds(notes),
+					_ => throw Error($"{where}: a strum is in quarters, eighths, sixteenths or thirty-seconds"),
 				};
 				if (PatchFile.String(element, "voicing") is { } voicing)
 					strum = strum.Voicing(Enum.TryParse<Voicing>(voicing, ignoreCase: true, out var v) ? v : throw Error($"{where}: \"{voicing}\" isn't a voicing"));
@@ -505,6 +654,17 @@ public static class SongFile
 					placement.OnPhrase();
 				if (PatchFile.Object(part, "endWith") is { } fill)
 					placement.EndWith(PartOf(fill, where + "'s fill"));
+				if (PatchFile.Object(part, "leadIn") is { } leadIn)
+				{
+					try
+					{
+						placement.LeadIn(PartOf(leadIn, where + "'s lead-in"));
+					}
+					catch (ArgumentException e)
+					{
+						throw Error($"{where}: {e.Message}");
+					}
+				}
 				if (PatchFile.String(part, "name") is { } partName)
 					placement.Named(partName);
 			}
@@ -536,6 +696,27 @@ public static class SongFile
 			bindings.Hook(hookName, song, sections);
 		}
 		return song;
+	}
+
+	// A song file with its own patterns written into the parts that play them; the text unchanged where it can't be read so
+	// (Load then says what is wrong)
+	private static string OwnPatterns(string json)
+	{
+		Lunelle.Format.JNode node;
+		try
+		{
+			node = Lunelle.Format.JReader.Parse(json);
+		}
+		catch (Lunelle.Format.FormatError)
+		{
+			return json;
+		}
+		if (node is not Lunelle.Format.JObject root)
+			return json;
+		var name = root["name"]?.Str ?? "song";
+		if (Lunelle.Format.Resolver.OwnPatterns(root, name).FirstOrDefault(p => !p.IsWarning) is { } problem)
+			throw new FormatException($"Song '{name}': {problem.Message}.");
+		return Lunelle.Format.JWriter.Write(root);
 	}
 
 	private static Meter? ParseMeter(string text)

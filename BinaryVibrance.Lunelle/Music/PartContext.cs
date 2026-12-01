@@ -19,6 +19,9 @@ internal sealed class PartContext(Scale scale, SectionChords chords, int ticksPe
 	// Milliseconds to ticks at the song's tempo
 	public double TicksPerMillisecond { get; } = tempo * Ticks.PerBeat / 60000.0;
 
+	// A variation's slot among the song's cues (its index among the song's variations), or -1 where it isn't the song's
+	public Func<Variation, int> VariationSlot { get; init; } = _ => -1;
+
 	// The chord sounding at a tick of the section
 	public Chord ChordAt(int sectionTick) => chords.At(sectionTick, ticksPerBar);
 

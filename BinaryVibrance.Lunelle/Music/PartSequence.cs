@@ -20,6 +20,10 @@ public sealed class PartSequence : Part
 			part.Check(track);
 	}
 
+	internal override IEnumerable<Variation> Variations => _items.SelectMany(i => i.Part.Variations);
+
+	internal override bool HasChoice => _items.Any(i => i.Part.HasChoice);
+
 	internal override ParsedPart Parse(Meter meter)
 	{
 		var parsed = new (ParsedPart Part, int Times)[_items.Length];

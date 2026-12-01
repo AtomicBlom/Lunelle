@@ -1,4 +1,5 @@
 using BinaryVibrance.Lunelle.Chip;
+using BinaryVibrance.Sirrow.Dsp;
 
 namespace BinaryVibrance.Lunelle.Music;
 
@@ -9,7 +10,10 @@ namespace BinaryVibrance.Lunelle.Music;
 /// </summary>
 internal sealed class MusicSource : AudioSource
 {
-	private const int PendingCapacity = 256;
+	private const int PendingCapacity = 1024;
+	// The most notes one note and its copies make, and how many tracks deep copies sent to another track can go
+	private const int MaxNotesOut = 32;
+	private const int MaxCopyDepth = 4;
 	private const double LevelSeconds = 0.15;
 
 	// A millionth of a tick: the clock adds a tick count that isn't exact in binary each frame, and would land a hair
@@ -48,7 +52,30 @@ internal sealed class MusicSource : AudioSource
 	private SongState? _swap;
 	private int _noteId;
 
-	// Notes a humanised track holds back, due at a frame
+	// One note and its copies on their way out (Dispatch), made once
+	private readonly NoteOut[] _notes = new NoteOut[MaxNotesOut];
+
+	// Notes tied out, waiting at their part's end for the next part to carry them on: a few slots a track, each the note's
+	// id, its lane, its pitch and the frame its gate ends (0 an empty slot). A tied-out note's gate runs a moment past
+	// its end, so the next part's first step, on the same frame, finds it still sounding
+	private const int CarrySlots = 16;
+	private const double TieGraceSeconds = 0.02;
+	private readonly int[] _carryId = new int[Song.MaxTracks * CarrySlots];
+	private readonly int[] _carryLane = new int[Song.MaxTracks * CarrySlots];
+	private readonly float[] _carryNote = new float[Song.MaxTracks * CarrySlots];
+	private readonly long[] _carryEnd = new long[Song.MaxTracks * CarrySlots];
+
+	// Lead-ins: a song with any chooses its next section as a section's last bar starts (_committed, -1 until then; its
+	// variations picked then too), and plays that section's lead-ins in that bar, each from the tick _leadBase of this
+	// section. From its first note a lead-in takes its track: the tick (of this section) from which the track's own parts
+	// are silent, int.MaxValue for none, and whether their notes have been let go yet
+	private int _committed = -1;
+	private bool _committedPicked;
+	private double _leadBase;
+	private readonly int[] _takenFrom = new int[Song.MaxTracks];
+	private readonly bool[] _taken = new bool[Song.MaxTracks];
+
+	// Notes a humanised track holds back, and copies, due at a frame
 	private readonly long[] _pendingDue = new long[PendingCapacity];
 	private readonly ChipEvent[] _pendingEvent = new ChipEvent[PendingCapacity];
 	private int _pendingCount;
@@ -78,6 +105,7 @@ internal sealed class MusicSource : AudioSource
 		_publishedState = state;
 		_core = state.Core;
 		_section = 0;
+		Array.Fill(_takenFrom, int.MaxValue);
 	}
 
 	public ChipCore Core => _core;
@@ -108,6 +136,20 @@ internal sealed class MusicSource : AudioSource
 
 	// Game thread: a cue's value, by its slot in a state's song
 	public static void SetCue(SongState state, int slot, float value) => Volatile.Write(ref state.Cues[slot], value);
+
+	// A note or a copy on its way out: its track, how many frames after the note it is due, what it plays, and where in
+	// the note effects it has got to (its stage, and how many tracks deep it was sent)
+	private struct NoteOut
+	{
+		public int Track;
+		public long Delay;
+		public float Note;
+		public float Velocity;
+		public float Pan;
+		public float Gain;
+		public int Stage;
+		public int Depth;
+	}
 
 	protected override void OnStart(int sampleRate)
 	{
@@ -210,6 +252,8 @@ internal sealed class MusicSource : AudioSource
 	{
 		if (_jump >= 0)
 			return Math.Min(_jump, _state.Song.Sections.Length - 1);
+		if (_committed >= 0)
+			return _committed;
 		var song = _state.Song;
 		if (_loop)
 			return _section;
@@ -352,26 +396,97 @@ internal sealed class MusicSource : AudioSource
 	// ending; else the same again
 	private void EndSection(int length)
 	{
-		var song = _state.Song;
-		var next = _section;
-		if (_loop)
-			next = _section;
-		else if (_next >= 0 && _next < song.Sections.Length)
-			next = _next;
-		else
-			foreach (var exit in song.Sections[_section].Exits)
-				if (Holds(exit.When))
-				{
-					next = exit.To;
-					break;
-				}
+		// Chosen as its last bar started, where the song has lead-ins; else now
+		var next = _committed >= 0 ? _committed : ChooseNext();
+		var picked = _committedPicked;
+		if (picked)
+			for (var v = 0; v < _state.PendingPicks.Length; v++)
+				if (_state.PendingPicks[v] > 0)
+					Volatile.Write(ref _state.Cues[v], _state.PendingPicks[v]);
+		ClearLeadIns();
 		_next = -1;
 		_tick -= length;
-		Begin(next, sameCounts: next == _section);
+		Begin(next, sameCounts: next == _section, pick: !picked);
 	}
 
-	// A section starting at tick 0, which is then a bar line and a phrase start
-	private void Begin(int section, bool sameCounts)
+	// The section to play next: Loop holds this one; else a section a tool chose; else the first of its exits that holds,
+	// on the pass ending; else the same again
+	private int ChooseNext()
+	{
+		var song = _state.Song;
+		if (_loop)
+			return _section;
+		if (_next >= 0 && _next < song.Sections.Length)
+			return _next;
+		foreach (var exit in song.Sections[_section].Exits)
+			if (Holds(exit.When))
+				return exit.To;
+		return _section;
+	}
+
+	// The last bar of a section starting, in a song with lead-ins: the next section chosen now, its variations picked, and
+	// the lead-ins of its parts that will play (their conditions asked as of its first pass) set going. Each takes its
+	// track from its first note: the track's own parts play nothing from there
+	private void Commit(double barTick)
+	{
+		var state = _state;
+		var next = ChooseNext();
+		_next = -1;
+		_committed = next;
+		var named = state.Song.Sections[next].Variations;
+		foreach (var v in named)
+			state.PendingPicks[v] = NextOption(state, v) + 1;
+		_committedPicked = true;
+		_leadBase = barTick;
+		var placements = state.Song.Sections[next].Placements;
+		var forced = state.Forced[next];
+		// Its parts' conditions asked as the section will be: its pass, and its picks (put back after)
+		var pass = _pass;
+		_pass = next == _section ? pass + 1 : 1;
+		foreach (var v in named)
+			(state.Cues[v], state.PendingPicks[v]) = (state.PendingPicks[v], (int)state.Cues[v]);
+		for (var p = 0; p < placements.Length; p++)
+		{
+			var placement = placements[p];
+			var plays = placement.LeadIn.Length > 0 && forced[p] switch
+			{
+				PlacementState.On => true,
+				PlacementState.Off => false,
+				_ => Holds(placement.Condition),
+			};
+			state.LeadActive[p] = plays;
+			state.LeadCursor[p] = 0;
+			if (!plays)
+				continue;
+			var track = placement.Track;
+			_takenFrom[track] = Math.Min(_takenFrom[track], (int)Math.Round(barTick) + placement.LeadInFrom);
+			// A part whose level follows a cue starts at it, as SnapLevels would as its section starts
+			if (placement.GainSlot >= 0 && state.Levels[placement.GainSlot] < 0f)
+			{
+				var target = Math.Clamp(Volatile.Read(ref state.Cues[placement.LevelSlot]), 0f, 1f);
+				state.Levels[placement.GainSlot] = target;
+				_core.GainSlots[placement.GainSlot] = target;
+			}
+		}
+		_pass = pass;
+		foreach (var v in named)
+			(state.Cues[v], state.PendingPicks[v]) = (state.PendingPicks[v], (int)state.Cues[v]);
+	}
+
+	// No section chosen ahead and no lead-in playing: at a section's start, a jump or a swap
+	private void ClearLeadIns()
+	{
+		_committed = -1;
+		_committedPicked = false;
+		Array.Clear(_state.LeadActive);
+		Array.Clear(_state.PendingPicks);
+		Array.Fill(_takenFrom, int.MaxValue);
+		Array.Clear(_taken);
+	}
+
+	// A section starting at tick 0, which is then a bar line and a phrase start; its variations pick now unless they did as
+	// the section before's last bar started
+	private void Begin(int section, bool sameCounts, bool pick = true)
 	{
 		_pass = sameCounts ? _pass + 1 : 1;
 		_section = section;
@@ -381,7 +496,8 @@ internal sealed class MusicSource : AudioSource
 		Array.Clear(_state.NoteCount);
 		SnapLevels();
 		_sectionStarts++;
-		PickVariations(_state, section);
+		if (pick)
+			PickVariations(_state, section);
 	}
 
 	// The variations the section starting names, each picking its next option before the section's parts are first asked
@@ -397,7 +513,10 @@ internal sealed class MusicSource : AudioSource
 	// Variation v's next option, into its cue's slot (variation v is in slot v): at random by its weights, in turn, or the
 	// next of a shuffled round. Every draw is the seed the song was prepared with, the variation's name and how many picks
 	// it has made, so the same seed makes the same picks; nothing is allocated
-	private static void Pick(SongState state, int v)
+	private static void Pick(SongState state, int v) => Volatile.Write(ref state.Cues[v], NextOption(state, v) + 1);
+
+	// Variation v's next option, from 0, its count moved on
+	private static int NextOption(SongState state, int v)
 	{
 		var variation = state.Song.Variations[v];
 		var n = variation.Options;
@@ -426,7 +545,7 @@ internal sealed class MusicSource : AudioSource
 					break;
 				}
 		}
-		Volatile.Write(ref state.Cues[v], option + 1);
+		return option;
 	}
 
 	// A new order of the options 0 to order.Length - 1 for round `round` (Fisher-Yates), not starting with `last`, the
@@ -473,10 +592,12 @@ internal sealed class MusicSource : AudioSource
 		{
 			var target = Math.Min(_jump, _state.Song.Sections.Length - 1);
 			_jump = -1;
-			// What was sounding is let go, and nothing held back or chosen for the old section carries over
+			// What was sounding is let go, and nothing held back or chosen for the old section carries over, but copies:
+			// a track's echoes ring on through a jump
 			LetGoAll(frame);
-			_pendingCount = 0;
-			_nextPending = long.MaxValue;
+			KeepCopiesOnly();
+			Array.Clear(_carryEnd);
+			ClearLeadIns();
 			_next = -1;
 			// The jump's section starts at this frame
 			_tick = -f * _ticksPerFrame;
@@ -517,6 +638,9 @@ internal sealed class MusicSource : AudioSource
 				LetGo(p, frame);
 			}
 		}
+		// The last bar starting, in a song with lead-ins: the next section is chosen now, and its lead-ins set going
+		if (song.HasLeadIns && _committed < 0 && barTick + song.TicksPerBar >= song.Sections[_section].LengthTicks - Epsilon)
+			Commit(barTick);
 		NextEvent();
 	}
 
@@ -531,9 +655,11 @@ internal sealed class MusicSource : AudioSource
 		_outgoingLeft = (int)(OutgoingSeconds * _rate);
 		_outgoingFrom = f;
 		_core = swap.Core;
-		// What a humanised track held back was meant for the old song's instruments
+		// What a humanised track held back, and what was tied out, was meant for the old song's instruments
 		_pendingCount = 0;
 		_nextPending = long.MaxValue;
+		Array.Clear(_carryEnd);
+		ClearLeadIns();
 
 		var section = _section < swap.SectionMap.Length ? swap.SectionMap[_section] : 0;
 		var song = swap.Song;
@@ -632,77 +758,182 @@ internal sealed class MusicSource : AudioSource
 		return _stack[0];
 	}
 
-	// Every active part's events due by tick t
+	// Every active part's events due by tick t, and every lead-in's into the next section. A note of an option its
+	// variation didn't pick is passed over, and so is a track's own once a lead-in has taken it
 	private void Fire(double t, long frame)
 	{
-		var song = _state.Song;
+		var state = _state;
+		var song = state.Song;
 		var placements = song.Sections[_section].Placements;
 		for (var p = 0; p < placements.Length; p++)
 		{
-			if (!_state.Active[p])
+			if (!state.Active[p])
 				continue;
 			var placement = placements[p];
 			var events = placement.Events;
-			ref var cursor = ref _state.Cursor[p];
+			var takenFrom = _takenFrom[placement.Track];
+			ref var cursor = ref state.Cursor[p];
 			while (cursor < events.Length && events[cursor].Tick <= t)
 			{
-				Dispatch(placement, p, cursor, in events[cursor], frame);
+				ref readonly var e = ref events[cursor];
+				if (e.Tick < takenFrom && Picked(in e))
+					Dispatch(placement, p, cursor, in e, frame);
 				cursor++;
+			}
+		}
+		if (_committed >= 0)
+		{
+			var next = song.Sections[_committed].Placements;
+			for (var p = 0; p < next.Length; p++)
+			{
+				if (!state.LeadActive[p])
+					continue;
+				var placement = next[p];
+				var events = placement.LeadIn;
+				ref var cursor = ref state.LeadCursor[p];
+				while (cursor < events.Length && _leadBase + events[cursor].Tick <= t)
+				{
+					ref readonly var e = ref events[cursor];
+					// The lead-in's first note: what the track's own parts still sound is let go
+					var track = placement.Track;
+					if (!_taken[track])
+					{
+						_taken[track] = true;
+						for (var q = 0; q < placements.Length; q++)
+							if (placements[q].Track == track && state.NoteCount[q] > 0)
+								LetGo(q, frame);
+					}
+					if (e.Choice == 0 || (state.PendingPicks[e.Choice - 1] is var pending && pending > 0 ? pending : (int)MathF.Round(Volatile.Read(ref state.Cues[e.Choice - 1]))) == e.Option)
+						Dispatch(placement, -1, cursor, in e, frame);
+					cursor++;
+				}
 			}
 		}
 		NextEvent();
 	}
 
+	// Whether an event plays: always, unless it is in an option of a variation that picked another
+	private bool Picked(in SongEvent e) =>
+		e.Choice == 0 || (int)MathF.Round(Volatile.Read(ref _state.Cues[e.Choice - 1])) == e.Option;
+
 	private void Dispatch(CompiledPlacement placement, int p, int index, in SongEvent e, long frame)
 	{
 		var state = _state;
-		var track = state.Song.Tracks[placement.Track];
+		var tracks = state.Song.Tracks;
 		if (state.Instruments[placement.Track].Muted)
 			return;
-		var velocity = e.Velocity;
-		long delay = 0;
-		if (track.HumaniseMs > 0f || track.HumaniseVelocity > 0f)
+		// The note, then what its track's note effects make of it, in their order: each copy goes on through the effects
+		// after the one that made it (its own track's), or through all of another track's that plays it
+		var hit = e.Piece >= 0;
+		var count = 1;
+		_notes[0] = new NoteOut { Track = placement.Track, Note = e.Note, Velocity = e.Velocity, Pan = hit ? 0f : tracks[placement.Track].Pan, Gain = 1f };
+		for (var i = 0; i < count; i++)
 		{
-			// Two numbers from the track, the bar and the event, so the song plays the same every time
-			var h = track.Seed;
-			h = (h ^ (uint)_bar) * 0x9E3779B1u;
-			h = (h ^ (uint)index) * 0x85EBCA6Bu;
-			h ^= h >> 15;
-			var u1 = (h & 0xFFFF) / 65536f;
-			var u2 = (h >> 16) / 65536f;
-			velocity = Math.Clamp(velocity * (1f + (u2 - 0.5f) * 2f * track.HumaniseVelocity), 0f, 1f);
-			delay = (long)(u1 * 2f * track.HumaniseMs * _rate / 1000f);
+			var stages = tracks[_notes[i].Track].NoteStages;
+			for (var s = _notes[i].Stage; s < stages.Length; s++)
+			{
+				var stage = stages[s];
+				if (stage.Humanise)
+				{
+					Loosen(ref _notes[i], tracks[_notes[i].Track], index, i);
+					continue;
+				}
+				foreach (var copy in stage.Copies)
+				{
+					var x = _notes[i];
+					var depth = copy.Target < 0 ? x.Depth : x.Depth + 1;
+					if (count == MaxNotesOut || depth > MaxCopyDepth)
+						break;
+					var target = copy.Target < 0 ? x.Track : copy.Target;
+					var wait = copy.Seconds > 0 ? (long)Math.Round(copy.Seconds * _rate) : (long)Math.Round(copy.Ticks / _ticksPerFrame);
+					var cues = state.Cues;
+					_notes[count++] = new NoteOut
+					{
+						Track = target,
+						Delay = x.Delay + wait,
+						Note = hit ? x.Note : x.Note + copy.Semitones + copy.Cents.At(cues) / 100f,
+						Velocity = Math.Clamp(x.Velocity * copy.VelocityScale, 0f, 1f),
+						Pan = copy.HasPan ? copy.Pan.At(cues) : copy.Target < 0 || hit ? x.Pan : tracks[target].Pan,
+						Gain = x.Gain * Units.DbToGain(copy.LevelDb.At(cues)),
+						Stage = copy.Target < 0 ? s + 1 : 0,
+						Depth = depth,
+					};
+				}
+			}
 		}
+		for (var i = 0; i < count; i++)
+			Send(placement, p, in e, in _notes[i], i, frame);
+	}
+
+	// A player's looseness on one note (or copy, the i-th this note made): late by up to twice the track's time, its
+	// velocity either way by up to its share. Two numbers from the track, the bar and the event (and a copy's place), so
+	// the song plays the same every time; a part's own note draws what it always has
+	private void Loosen(ref NoteOut note, CompiledTrack track, int index, int i)
+	{
+		if (track.HumaniseMs <= 0f && track.HumaniseVelocity <= 0f)
+			return;
+		var h = track.Seed;
+		h = (h ^ (uint)_bar) * 0x9E3779B1u;
+		h = (h ^ (uint)index) * 0x85EBCA6Bu;
+		if (i > 0)
+			h = (h ^ (uint)i) * 0xC2B2AE35u;
+		h ^= h >> 15;
+		var u1 = (h & 0xFFFF) / 65536f;
+		var u2 = (h >> 16) / 65536f;
+		note.Velocity = Math.Clamp(note.Velocity * (1f + (u2 - 0.5f) * 2f * track.HumaniseVelocity), 0f, 1f);
+		note.Delay += (long)(u1 * 2f * track.HumaniseMs * _rate / 1000f);
+	}
+
+	// One note out to the chip: the part's own (lane 0, remembered so the part can let it go) or a copy (its own lane, the
+	// track's tail: it gates off by itself, and rings on past the part, the section and a jump)
+	private void Send(CompiledPlacement placement, int p, in SongEvent e, in NoteOut note, int lane, long frame)
+	{
+		var delay = note.Delay;
 		ChipEvent chip;
 		var frames = 0;
 		if (e.Piece >= 0)
-			chip = new ChipEvent { Kind = ChipEventKind.Hit, Instrument = placement.Track, PieceIndex = e.Piece, Velocity = velocity, Note = 60f };
+			chip = new ChipEvent { Kind = ChipEventKind.Hit, Instrument = note.Track, PieceIndex = e.Piece, Velocity = note.Velocity, Note = 60f, Pan = note.Pan };
 		else
 		{
 			frames = Math.Max(1, (int)(e.Length / _ticksPerFrame));
+			if ((e.Tie & SongEvent.TieOut) != 0)
+				frames += (int)(TieGraceSeconds * _rate);
+			// Tied in: the same note this track (and lane) still sounds, tied out of the part before, carries on
+			var carried = (e.Tie & SongEvent.TieIn) != 0 ? TakeCarry(note.Track, lane, note.Note, frame + delay) : 0;
 			chip = new ChipEvent
 			{
-				Kind = ChipEventKind.NoteOn,
-				Instrument = placement.Track,
-				NoteId = ++_noteId,
-				Note = e.Note,
-				Velocity = velocity,
-				Pan = track.Pan,
+				Kind = carried > 0 ? ChipEventKind.Extend : ChipEventKind.NoteOn,
+				Instrument = note.Track,
+				NoteId = carried > 0 ? carried : ++_noteId,
+				Note = note.Note,
+				Velocity = note.Velocity,
+				Pan = note.Pan,
 				Frames = frames,
 			};
-			Remember(p, chip.NoteId, frame + delay + frames);
+			if (lane == 0 && p >= 0)
+				Remember(p, chip.NoteId, frame + delay + frames);
+			if ((e.Tie & SongEvent.TieOut) != 0)
+				PutCarry(note.Track, lane, note.Note, chip.NoteId, frame + delay + frames);
 		}
 		chip.GainSlot = placement.GainSlot + 1;
-		var key = e.Piece >= 0 ? Math.Min(e.Piece, 127) : Math.Clamp((int)MathF.Round(e.Note), 0, 127);
-		ref var until = ref _soundingUntil[placement.Track * 128 + key];
+		chip.Lane = lane;
+		chip.CopyGain = note.Gain;
+		var key = e.Piece >= 0 ? Math.Min(e.Piece, 127) : Math.Clamp((int)MathF.Round(note.Note), 0, 127);
+		ref var until = ref _soundingUntil[note.Track * 128 + key];
 		until = Math.Max(until, frame + delay + (e.Piece >= 0 ? (long)(HitSeconds * _rate) : frames));
-		if (delay > 0 && _pendingCount < PendingCapacity)
+		if (delay > 0)
 		{
-			_pendingDue[_pendingCount] = frame + delay;
-			_pendingEvent[_pendingCount] = chip;
-			_pendingCount++;
-			if (frame + delay < _nextPending)
-				_nextPending = frame + delay;
+			// A copy is the first to go when the queue is full; a part's note then plays now rather than not at all
+			if (_pendingCount < PendingCapacity)
+			{
+				_pendingDue[_pendingCount] = frame + delay;
+				_pendingEvent[_pendingCount] = chip;
+				_pendingCount++;
+				if (frame + delay < _nextPending)
+					_nextPending = frame + delay;
+			}
+			else if (lane == 0)
+				_core.Handle(in chip);
 		}
 		else
 			_core.Handle(in chip);
@@ -764,6 +995,49 @@ internal sealed class MusicSource : AudioSource
 		}
 	}
 
+	// The tied-out note on this track and lane at this pitch still sounding at frame `at`, taken: its id, or 0 for none
+	private int TakeCarry(int track, int lane, float note, long at)
+	{
+		for (var i = track * CarrySlots; i < (track + 1) * CarrySlots; i++)
+			if (_carryEnd[i] >= at && _carryLane[i] == lane && MathF.Abs(_carryNote[i] - note) < 0.01f)
+			{
+				_carryEnd[i] = 0;
+				return _carryId[i];
+			}
+		return 0;
+	}
+
+	// A note tied out, kept for the next part: in an empty slot, or the one ending soonest
+	private void PutCarry(int track, int lane, float note, int id, long end)
+	{
+		var slot = track * CarrySlots;
+		for (var i = slot; i < (track + 1) * CarrySlots; i++)
+			if (_carryEnd[i] < _carryEnd[slot])
+				slot = i;
+		_carryId[slot] = id;
+		_carryLane[slot] = lane;
+		_carryNote[slot] = note;
+		_carryEnd[slot] = end;
+	}
+
+	// The notes held back, but copies: a part's own notes go with it
+	private void KeepCopiesOnly()
+	{
+		var kept = 0;
+		var next = long.MaxValue;
+		for (var i = 0; i < _pendingCount; i++)
+		{
+			if (_pendingEvent[i].Lane == 0)
+				continue;
+			_pendingDue[kept] = _pendingDue[i];
+			_pendingEvent[kept] = _pendingEvent[i];
+			next = Math.Min(next, _pendingDue[kept]);
+			kept++;
+		}
+		_pendingCount = kept;
+		_nextPending = next;
+	}
+
 	private void FirePending(long frame)
 	{
 		var next = long.MaxValue;
@@ -796,6 +1070,19 @@ internal sealed class MusicSource : AudioSource
 			var events = placements[p].Events;
 			if (cursor < events.Length && events[cursor].Tick < next)
 				next = events[cursor].Tick;
+		}
+		if (_committed >= 0)
+		{
+			var leads = _state.Song.Sections[_committed].Placements;
+			for (var p = 0; p < leads.Length; p++)
+			{
+				if (!_state.LeadActive[p])
+					continue;
+				var cursor = _state.LeadCursor[p];
+				var events = leads[p].LeadIn;
+				if (cursor < events.Length && _leadBase + events[cursor].Tick < next)
+					next = _leadBase + events[cursor].Tick;
+			}
 		}
 		_nextEvent = next;
 	}

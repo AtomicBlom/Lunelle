@@ -269,7 +269,8 @@ four sharing the bar: `"i | VI | III VII | i"`.
 A mistake in any of them throws a `NotationException` when the part is placed, quoting the text and saying where:
 `Line "1 2 3 4 5 6 7": bar 1 has 7 steps; a bar of 4/4 in eighths has 8 (column 13)`. Every bar must be whole.
 
-**`Line`**: notes by degree, a step a token (`Quarters`, `Eighths`, `Sixteenths`, `Triplets`).
+**`Line`**: notes by degree, a step a token (`Quarters`, `Eighths`, `Sixteenths`, `ThirtySeconds`,
+`Triplets`).
 
 | Token | Meaning |
 |---|---|
@@ -277,21 +278,25 @@ A mistake in any of them throws a `NotationException` when the part is placed, q
 | `'` or `,` after it | Up or down an octave, each |
 | `b` or `#` before it | Down or up a semitone, each |
 | `^` first | An accent: velocity 1, where a note has 0.8 |
-| `~` last | A slide: the note runs its full length into the next (a mono patch glides) |
+| `~` last | A slide: the note runs its full length into the next (a mono patch glides). At its part's end it is tied out: it waits for the next part to carry it on |
+| `-` first | Tied in: `-5` carries on the 5 the track still sounds, tied out of the part before (or the pass before), with no new attack; with nothing to carry on, it is struck. After a 5 in the same line, it's a hold |
 | `/` between notes | A chord: `1/3/5` starts the notes together, and they share their holds |
 | `-` | Hold the note (or chord) before a step more |
 | `.` | Rest |
 | `\|` | The end of a bar |
 
-A note that doesn't slide sounds 90% of its length, so repeated notes are heard as several. `OverChords()` makes degree 1
+A note that doesn't slide sounds 90% of its length, so repeated notes are heard as several. A note can cross a section's
+end only by a tie: `1~ - - -` ends one section and `-1 - . .` starts the next, one note across the edge. As the next
+section is chosen as the song plays, a tie only carries on where the next part opens tied in to the same note. `OverChords()` makes degree 1
 the root of each bar's chord (a bass line that follows the chords); `Octave(n)` moves the whole line.
 
-**`Beat`**: drums on a grid, a row a piece (`Eighths`, `Sixteenths`, `Triplets`): `x` a hit (0.75), `X` an accent (1),
-`o` a ghost note (0.35), a digit `1` to `9` a hit at that many tenths (a crescendo a step at a time: a snare roll
-`3333 4444 5555 6666 | 7777 8888 9999 XXXX`), `.` a rest; spaces and `|` are for reading. Every row is as long.
+**`Beat`**: drums on a grid, a row a piece (`Eighths`, `Sixteenths`, `ThirtySeconds`, `Triplets`): `x` a hit (0.75),
+`X` an accent (1), `o` a ghost note (0.35), a digit `1` to `9` a hit at that many tenths (a crescendo a step at a time:
+a snare roll `3333 4444 5555 6666 | 7777 8888 9999 XXXX`), `.` a rest; spaces and `|` are for reading. Every row is as
+long.
 
-**`Strum`**: chords across a guitar's strings, a step a character (`Quarters`, `Eighths`, `Sixteenths`), each chord the
-section's at that step.
+**`Strum`**: chords across a guitar's strings, a step a character (`Quarters`, `Eighths`, `Sixteenths`,
+`ThirtySeconds`), each chord the section's at that step.
 
 | Character | Meaning |
 |---|---|
@@ -321,8 +326,27 @@ note late by up to twice `timingMs`, `timingMs` on average, never early, the sam
 triplet feel: each off-beat step of the grid moves late before anything is spread off it, so a strum's strings move
 together) and macros, each following a cue or held. Out-of-range values for these throw rather than clamp. Tracks share effects through groups (`Fx` makes the effects). A section is some bars long over
 its chords; `section.Play(track, part)` places a part in it, repeated through the section if shorter, cut at its end if
-longer. A placement can be `Named`, play only `When` a condition holds, follow a cue's `Level`, and `EndWith` a fill that
-takes the section's last bar each pass.
+longer. A placement can be `Named`, play only `When` a condition holds, follow a cue's `Level`, `EndWith` a fill that
+takes the section's last bar each pass, and `LeadIn` with a pickup played before the section starts. A lead-in is at
+most a bar, ends on the bar line, and from its first note takes its track's notes in the bar before, whatever section
+is ending (itself again too; not at the song's start, nor before a jump). A song with a lead-in chooses each next
+section as the last bar starts, so a cue changed in that bar is answered at the edge after.
+
+**A track's note effects copy each note it plays:** `track.Double(NoteCopy.At("1/64").Cents(4).Pan(-0.6f))` plays a copy
+of each note a 64th later, 4 cents sharp, on the left: a doubled part, as the Mega Drive's songs doubled a channel on
+another a tick late. A copy can be quieter (`Level(db)`, the same tone), softer (`Velocity(share)`, which on FM is
+often darker too), detuned (`Cents`), transposed (`Transpose(12)`, an octave-up echo), panned (`Pan`), or played by
+another track (`To(track)`, on its patch and level and through its effects). Its level, detune and pan can follow a cue.
+`track.Repeats(NoteTime.Parse("1/8"), 3, -6f, -0.6f, 0.6f)` is an echo: three copies an eighth apart, each 6 dB quieter
+than the last, bouncing left and right. A time is a division of a note (`"1/16"`, `"3/16"`, `"1/8."` dotted, `"1/8t"`
+a triplet), which follows the tempo, or absolute (`"25ms"`, `"0.1s"`).
+
+The effects run in order over each note, each over what those before it made: a double after a double copies the
+copies. `Humanise` takes its place among them where it is set, first unless set after a double. First, the copies echo
+the performance exactly; after, each copy is loosened on its own, like a second player. Copies are the track's, not their
+part's: they ring on past the part's end, the section's and a jump. A mono patch plays each copy on a voice of its own,
+so a copy never moves its note. Copies come last for voices: a copy only takes another copy's voice, and a part's note
+takes a copy's before any other.
 
 **A section can sweep a macro across itself:** `section.Sweep(track, macro, from, to)` moves one of the track's patch
 macros from `from` at the section's first bar to `to` at its end, over whatever the track holds it at or has it follow.
@@ -368,7 +392,9 @@ variation moves the same count on, so a cycle goes on wherever it was last picke
 section that doesn't name it leaves it be. The random picks come from the seed the song is prepared with
 (`player.Prepare(song, seed: worldSeed)`, 0 if none), the variation's name and how many picks it has made, so the same
 seed makes the same picks. A jump to a section that names it picks anew, as any start of it does; a swap keeps each
-variation's pick and count, matched by name. A variation only chooses parts and exits: no level or macro follows it.
+variation's pick and count, matched by name. A variation chooses parts, exits and the options of a part's
+`Part.Choose(fill, optionA, optionB)` (a song file's `{ "variation": "fill", "options": [...] }` item): one part whose
+last bar ends one way the first time round and another the next. No level or macro follows it.
 `player.Get(fill)` reads the option last picked; a variation isn't in `song.Cues`, the cues the game tells it
 (`song.Variations` lists them), and the game can't set one.
 
@@ -751,11 +777,13 @@ resolved JSON; a project resolves a song first (its patterns written in, its sou
 | `tempo`, `meter`, `scale`, `voices` | The song's settings, defaults left out: `"scale": "F# minor"` |
 | `effects` | The space, echo and master sends' effects, if not the defaults |
 | `groups` | `{ "name", "effects": [{ "fx": "compressor", "thresholdDb": -18, "ratio": 3 }] }`: an effect is one of `Fx`'s factories, its arguments by their parameter names |
-| `variations` | `[{ "name": "fill", "options": 3, "pick": "shuffle" }]`: the song's own picks between options, chosen in conditions as `"fill is 2"` |
+| `variations` | `[{ "name": "fill", "options": 3, "pick": "shuffle" }]`: the song's own picks between options, chosen in conditions as `"fill is 2"` and by variation items |
+| `patterns` | The song's own patterns by name, each a part's content: `{ "verse": { "line": "eighths", "notes": "…" }, "verse-twice": { "play": ["verse", "verse"] } }` (spec/patterns.md §8) |
 | `patches`, `kits` | The song's own sounds: an entry's override for this song, or a new one with a `"base"` |
-| `tracks` | `{ "name", "patch" or "kit", "group", "octave", "level", "pan", "humanise": { "ms", "velocity" }, "swing": { "ratio", "step" }, "macros": [{ "macro", "follow", "from", "to" } or { "macro", "set" }] }` |
+| `tracks` | `{ "name", "patch" or "kit", "group", "octave", "level", "pan", "humanise": { "ms", "velocity" }, "swing": { "ratio", "step" }, "macros": [{ "macro", "follow", "from", "to" } or { "macro", "set" }], "noteEffects": [...] }` |
+| a note effect | `{ "fx": "double", "copies": [{ "time": "1/64", "level", "velocity", "cents", "transpose", "pan", "to", "warn" }] }` (a `level`, `cents` or `pan` a number or `{ "follow", "from", "to" }`; `"warn": false` quiets the warning for a copy sent to a track whose own note effects copy it again), the echo shorthand `{ "fx": "double", "time": "1/8", "repeats": 3, "fade": -6, "pan": [-0.6, 0.6] }`, or `{ "fx": "humanise", "ms", "velocity" }` placed after a double |
 | `sections` | `{ "name", "about", "bars", "chords", "parts": [...], "sweeps": [...], "exits": [{ "when": "intensity > 0.7", "then": "open" }, { "then": "cruise" }] }` |
-| a part | `{ "track", "name", ` a line `"line": "eighths", "notes", "overChords", "octave"`, a beat `"beat", "rows": { "kick": "x..." }`, a strum `"strum", "notes", "voicing", "spread"`, a `"pattern"` (with its transforms), a `"sequence"` of those, or code `"part": { "code": "Name" }`; then `"velocity"`, `"when"`, `"level"`, `"onPhrase"`, `"endWith"` `}`, or a whole placement as code `{ "track", "code": "Name" }` |
+| a part | `{ "track", "name", ` a line `"line": "eighths", "notes", "overChords", "octave"`, a beat `"beat", "rows": { "kick": "x..." }`, a strum `"strum", "notes", "voicing", "spread"`, a `"pattern"` (with its transforms), a `"sequence"` of those, a `"play"` list of pieces (a pattern's name, `{ "pattern", "times" }`, content, or a variation item `{ "variation": "fill", "options": [...] }`), or code `"part": { "code": "Name" }`; then `"velocity"`, `"when"`, `"level"`, `"onPhrase"`, `"endWith"`, `"leadIn"` (each content or a pattern's name) `}`, or a whole placement as code `{ "track", "code": "Name" }` |
 | `hooks` | `["OnBuilt"]`: code of the game's own, run with the song once the rest is built |
 | `exports` | Scripted runs of the song to render, the same every time (below) |
 
@@ -782,7 +810,8 @@ A pattern is a part's music without its track (spec/patterns.md): a beat keyed b
 strum, or a `"sequence"` of patterns. A part plays one with `"pattern": "drums/groove"` and plays exactly as the same
 content written in; `velocity`, `pieces`, `octave`, `overChords`, `voicing` and `spread` change how it plays. A beat
 naming a piece the kit hasn't is a warning; a kind or meter that doesn't fit is an error. `Part.Sequence` and
-`Part.Velocity` are the code a pattern writes in.
+`Part.Velocity` are the code a pattern writes in. A song can keep patterns of its own in its `"patterns"`, found by a
+bare name before the project's, and a part can `"play"` a list of them (spec/patterns.md §8).
 
 ### Exports
 
