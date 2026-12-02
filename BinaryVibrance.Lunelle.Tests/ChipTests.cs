@@ -282,6 +282,22 @@ public class ChipTests
 		(Kit.HatOpen, Patch.Build("open", p => p.Out(p.Noise(Env.Decay(0.35f), 0.5f))), 1));
 
 	[Test]
+	public void A_piece_made_of_a_patch_plays_at_its_pieces_gain()
+	{
+		float Level(float gainDb)
+		{
+			var patch = Patch.Build("closed", p => p.Out(p.Noise(Env.Decay(0.3f), 0.5f)));
+			var kit = new DrumKit("hats", new DrumKitPiece(Kit.HatClosed, [], GainDb: gainDb, Patch: patch));
+			using var rig = new ChipRig();
+			rig.Chip.Hit(rig.Chip.AddKit(kit), Kit.HatClosed, 1f);
+			rig.Seconds(0.1);
+			return rig.RmsLeft(0.0, 0.1);
+		}
+
+		(20f * MathF.Log10(Level(-6f) / Level(0f))).ShouldBe(-6f, 0.1f);
+	}
+
+	[Test]
 	public void A_closed_hat_chokes_the_open_one()
 	{
 		float After(bool closed)
