@@ -16,9 +16,11 @@ public sealed record NoteCopy
 	internal CopyValue LevelDb { get; private init; }
 	internal float VelocityScale { get; private init; } = 1f;
 	internal CopyValue CentsValue { get; private init; }
-	internal int Semitones { get; private init; }
+	/// <summary>How many semitones it is moved up (down, negative): 12 an octave-up echo.</summary>
+	public int Semitones { get; private init; }
 	internal CopyValue? PanValue { get; private init; }
-	internal SongTrack? Target { get; private init; }
+	/// <summary>The track that plays it (<see cref="To"/>), or null for its note's own.</summary>
+	public SongTrack? Target { get; private init; }
 	internal bool WarnOnTarget { get; private init; } = true;
 
 	/// <summary>A copy <paramref name="time"/> after each note, otherwise the same as it.</summary>
