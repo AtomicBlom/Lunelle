@@ -21,7 +21,12 @@ internal sealed class ChipInstrumentState
 		for (var i = 0; i < PiecePatches.Length; i++)
 		{
 			var piece = kit.Pieces[i];
-			PiecePatches[i] = piece.Patch ?? SampledPiece(kit, piece);
+			// A piece made of a patch plays it at the piece's gain and pan too, as a sampled piece does
+			PiecePatches[i] = piece.Patch is { } patch
+				? piece.GainDb == 0f && piece.Pan == 0f
+					? patch
+					: patch with { GainDb = patch.GainDb + piece.GainDb, Pan = Math.Clamp(patch.Pan + piece.Pan, -1f, 1f) }
+				: SampledPiece(kit, piece);
 		}
 	}
 
