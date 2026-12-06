@@ -67,7 +67,7 @@ sealed class OverrideSchema
 		var driver = new OverrideSchema(item => item.Str);
 		var op = new OverrideSchema(item => item["name"]?.Str)
 			.Values("name", "kind", "ratio", "fixed", "detune", "phase", "envelope", "level", "velocity", "feedback", "pulseWidth",
-				"pink", "oneShot", "decaySeconds", "damping", "pick", "modes", "keyLevel", "keyDecay")
+				"pink", "oneShot", "decaySeconds", "damping", "pick", "modes", "harmonics", "harmonicPhases", "keyLevel", "keyDecay")
 			.With("modulatedBy", modulation)
 			.With("drivenBy", driver);
 		var output = new OverrideSchema(item => item["op"]?.Str).Values("op", "level", "pan");

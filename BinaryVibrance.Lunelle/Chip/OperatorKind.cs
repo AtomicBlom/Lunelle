@@ -21,4 +21,10 @@ public enum OperatorKind
 	Tube,
 	/// <summary>A struck or rung body: a bank of resonances (<see cref="Mode"/>) rung by its drivers.</summary>
 	Modes,
+	/// <summary>
+	/// A wave written as its harmonics' levels (and phases): any steady tone, a sampled instrument's loop among them, kept
+	/// free of aliasing at every pitch (<see cref="HarmonicTable"/>). Other operators can phase-modulate it, and it feeds back
+	/// on itself, as a <see cref="Sine"/> does.
+	/// </summary>
+	Harmonics,
 }

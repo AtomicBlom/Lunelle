@@ -152,6 +152,10 @@ public static class PatchFile
 			json["pick"] = op.Pick;
 		if (op.Modes.Length > 0)
 			json["modes"] = new JsonArray([.. op.Modes.Select(m => (JsonNode)ModeText(m))]);
+		if (op.Harmonics.Length > 0)
+			json["harmonics"] = new JsonArray([.. op.Harmonics.Select(h => (JsonNode)h)]);
+		if (op.HarmonicPhases.Length > 0)
+			json["harmonicPhases"] = new JsonArray([.. op.HarmonicPhases.Select(p => (JsonNode)p)]);
 		if (op.Modulators.Length > 0)
 			json["modulatedBy"] = new JsonArray([.. op.Modulators.Select(m => new JsonObject { ["op"] = vars[m.Operator], ["index"] = m.Index })]);
 		if (op.Drivers.Length > 0)
@@ -283,10 +287,16 @@ public static class PatchFile
 			Damping = Float(element, "damping") ?? Defaults.Damping,
 			Pick = Float(element, "pick") ?? Defaults.Pick,
 			Modes = [.. Array(element, "modes").Select(m => Mode(m.GetString() ?? "", patch))],
+			Harmonics = Floats(element, "harmonics", patch, name),
+			HarmonicPhases = Floats(element, "harmonicPhases", patch, name),
 			KeyLevelDb = Float(element, "keyLevel") ?? 0f,
 			KeyDecay = Float(element, "keyDecay") ?? 0f,
 		};
 	}
+
+	private static float[] Floats(JsonElement element, string key, string patch, string name) =>
+		[.. Array(element, key).Select(v => v.ValueKind == JsonValueKind.Number ? v.GetSingle()
+			: throw new FormatException($"Patch '{patch}': operator '{name}''s \"{key}\" holds numbers."))];
 
 	/// <summary>
 	/// An envelope as a file writes it: "gate", "decay 0.3" or "adsr 0.01 0.4 0.7 0.15", the last with "fall 2" and "steady"

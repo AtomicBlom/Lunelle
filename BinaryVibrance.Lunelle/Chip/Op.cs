@@ -24,7 +24,7 @@ public sealed class Op
 		return this;
 	}
 
-	/// <summary>Fed back into its own phase by <paramref name="radians"/>: a <see cref="OperatorKind.Sine"/> only.</summary>
+	/// <summary>Fed back into its own phase by <paramref name="radians"/>: a <see cref="OperatorKind.Sine"/> or <see cref="OperatorKind.Harmonics"/> only.</summary>
 	public Op Feedback(float radians)
 	{
 		Spec = Spec with { Feedback = radians };
