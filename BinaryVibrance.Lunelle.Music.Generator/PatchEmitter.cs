@@ -23,6 +23,7 @@ internal sealed class PatchEmitter(MusicContext context)
 		public bool Pink, OneShot;
 		public string DecaySeconds = "2", Damping = "0.5", Pick = "0.2";
 		public List<string> Modes = [];
+		public List<string> Harmonics = [], HarmonicPhases = [];
 		public List<(int Op, string Index)> Modulators = [];
 		public List<int> Drivers = [];
 	}
@@ -73,11 +74,13 @@ internal sealed class PatchEmitter(MusicContext context)
 				Damping = element["damping"]?.Num ?? "0.5",
 				Pick = element["pick"]?.Num ?? "0.2",
 				Modes = [.. (element["modes"]?.Items ?? []).Select(m => m.Str ?? "")],
+				Harmonics = [.. (element["harmonics"]?.Items ?? []).Select(h => h.Num ?? throw new FormatError("\"harmonics\" holds numbers", h))],
+				HarmonicPhases = [.. (element["harmonicPhases"]?.Items ?? []).Select(h => h.Num ?? throw new FormatError("\"harmonicPhases\" holds numbers", h))],
 				KeyLevel = element["keyLevel"]?.Num,
 				KeyDecay = element["keyDecay"]?.Num,
 			};
-			if (op.Kind is not ("sine" or "saw" or "pulse" or "noise" or "level" or "string" or "tube" or "modes"))
-				throw new FormatError($"\"{op.Kind}\" isn't a kind of operator (sine, saw, pulse, noise, level, string, tube, modes)", element["kind"]!);
+			if (op.Kind is not ("sine" or "harmonics" or "saw" or "pulse" or "noise" or "level" or "string" or "tube" or "modes"))
+				throw new FormatError($"\"{op.Kind}\" isn't a kind of operator (sine, harmonics, saw, pulse, noise, level, string, tube, modes)", element["kind"]!);
 			foreach (var m in element["modulatedBy"]?.Items ?? [])
 				op.Modulators.Add((OpNamed(m["op"], $"'{op.Name}' is modulated by"), m["index"]?.Num ?? "0"));
 			foreach (var d in element["drivenBy"]?.Items ?? [])
@@ -257,6 +260,7 @@ internal sealed class PatchEmitter(MusicContext context)
 		var text = o.Kind switch
 		{
 			"sine" => $"p.Sine({Code.F(o.Ratio)}, {env}{LevelArgs(o, false)})",
+			"harmonics" => $"p.Harmonics([{string.Join(", ", o.Harmonics.Select(Code.F))}], {Code.F(o.Ratio)}, {env}{LevelArgs(o, false)}{(o.HarmonicPhases.Count > 0 ? $", phases: [{string.Join(", ", o.HarmonicPhases.Select(Code.F))}]" : "")})",
 			"saw" or "pulse" => $"p.Wave(Waveform.{Code.Pascal(o.Kind)}, {Code.F(o.Ratio)}, {env}{LevelArgs(o, pulseWidth)}{(pulseWidth ? $", pulseWidth: {Code.F(o.PulseWidth)}" : "")})",
 			"noise" => $"p.Noise({env}{LevelArgs(o, o.Pink)}{(o.Pink ? ", pink: true" : "")})",
 			"level" => $"p.Level({env}{LevelArgs(o, false)})",

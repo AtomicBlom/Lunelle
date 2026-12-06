@@ -8,7 +8,7 @@ namespace BinaryVibrance.Lunelle.Chip;
 /// </summary>
 /// <remarks>
 /// The rules, checked when the action returns: at most 16 operators; at least one heard (<see cref="Out"/>); an operator
-/// is modulated or driven only by one made before it, in this builder; only a <see cref="OperatorKind.Sine"/> takes
+/// is modulated or driven only by one made before it, in this builder; only a <see cref="OperatorKind.Sine"/> or <see cref="OperatorKind.Harmonics"/> takes
 /// modulators or feedback, and only a <see cref="OperatorKind.String"/>, a <see cref="OperatorKind.Tube"/> or
 /// <see cref="OperatorKind.Modes"/> drivers; at most two strings and one tube; a tube and modes have a driver, and
 /// modes number one to <see cref="Mode.Max"/>; a sample has samples.
@@ -37,6 +37,23 @@ public sealed class PatchBuilder
 	/// <summary>A band-limited saw or pulse at <paramref name="ratio"/> times the note's frequency.</summary>
 	public Op Wave(Waveform waveform, float ratio, EnvelopeShape envelope, float level = 1f, float velocity = 0f, float pulseWidth = 0.5f) =>
 		Add(new OperatorSpec { Kind = OperatorKind.Wave, Waveform = waveform, Ratio = ratio, Envelope = envelope, Level = level, Velocity = velocity, PulseWidth = pulseWidth });
+
+	/// <summary>
+	/// A wave written as its harmonics: <paramref name="harmonics"/> the level of each, the fundamental first (at most
+	/// <see cref="HarmonicTable.MaxHarmonics"/>), and <paramref name="phases"/> where each starts in its cycle (0 to 1; none
+	/// starts all at 0). Kept free of aliasing at every pitch; modulated and fed back as a sine is.
+	/// </summary>
+	public Op Harmonics(float[] harmonics, float ratio, EnvelopeShape envelope, float level = 1f, float velocity = 0f, float[]? phases = null) =>
+		Add(new OperatorSpec
+		{
+			Kind = OperatorKind.Harmonics,
+			Harmonics = harmonics,
+			HarmonicPhases = phases ?? [],
+			Ratio = ratio,
+			Envelope = envelope,
+			Level = level,
+			Velocity = velocity,
+		});
 
 	/// <summary>White noise, or pink.</summary>
 	public Op Noise(EnvelopeShape envelope, float level = 1f, float velocity = 0f, bool pink = false) =>
@@ -148,10 +165,10 @@ public sealed class PatchBuilder
 		{
 			var spec = op.Spec;
 			CheckNumbers(op);
-			if (op.Modulators.Count > 0 && spec.Kind != OperatorKind.Sine)
-				Fail($"operator {op.Index} is a {spec.Kind}, and only a Sine is modulated.");
-			if (spec.Feedback != 0f && spec.Kind != OperatorKind.Sine)
-				Fail($"operator {op.Index} is a {spec.Kind}, and only a Sine has feedback.");
+			if (op.Modulators.Count > 0 && spec.Kind is not (OperatorKind.Sine or OperatorKind.Harmonics))
+				Fail($"operator {op.Index} is a {spec.Kind}, and only a Sine or Harmonics are modulated.");
+			if (spec.Feedback != 0f && spec.Kind is not (OperatorKind.Sine or OperatorKind.Harmonics))
+				Fail($"operator {op.Index} is a {spec.Kind}, and only a Sine or Harmonics have feedback.");
 			if (op.Drivers.Count > 0 && spec.Kind is not (OperatorKind.String or OperatorKind.Tube or OperatorKind.Modes))
 				Fail($"operator {op.Index} is a {spec.Kind}, and only a String, a Tube or Modes are driven.");
 			if (spec.Kind == OperatorKind.Modes)
@@ -178,7 +195,12 @@ public sealed class PatchBuilder
 			var drivers = new int[op.Drivers.Count];
 			for (var i = 0; i < drivers.Length; i++)
 				drivers[i] = Before(op.Drivers[i], op, "driven");
-			operators[op.Index] = spec with { Modulators = modulators, Drivers = drivers };
+			operators[op.Index] = spec with
+			{
+				Modulators = modulators,
+				Drivers = drivers,
+				Table = spec.Kind == OperatorKind.Harmonics ? HarmonicTable.Build(spec.Harmonics, spec.HarmonicPhases) : null,
+			};
 		}
 		if (strings > MaxStrings)
 			Fail($"it has {strings} strings, and a patch has at most {MaxStrings}.");
@@ -229,6 +251,19 @@ public sealed class PatchBuilder
 			CheckEnvelope(spec.Envelope, $"{at}'s envelope");
 		if (spec.Kind == OperatorKind.Wave && !(spec.PulseWidth > 0f && spec.PulseWidth < 1f))
 			Fail($"{at}'s pulse width is {spec.PulseWidth}, and a pulse width is between 0 and 1.");
+		if (spec.Kind == OperatorKind.Harmonics)
+		{
+			if (spec.Harmonics.Length is 0 or > HarmonicTable.MaxHarmonics)
+				Fail($"{at} has {spec.Harmonics.Length} harmonics, and a wave has 1 to {HarmonicTable.MaxHarmonics}.");
+			for (var k = 0; k < spec.Harmonics.Length; k++)
+				Finite(spec.Harmonics[k], $"{at}'s harmonic {k + 1}");
+			if (spec.Harmonics.All(h => h == 0f))
+				Fail($"{at}'s harmonics are all 0: give one a level.");
+			if (spec.HarmonicPhases.Length != 0 && spec.HarmonicPhases.Length != spec.Harmonics.Length)
+				Fail($"{at} has {spec.HarmonicPhases.Length} phases for {spec.Harmonics.Length} harmonics: give one for each, or none.");
+			for (var k = 0; k < spec.HarmonicPhases.Length; k++)
+				Finite(spec.HarmonicPhases[k], $"{at}'s harmonic {k + 1}'s phase");
+		}
 		if (spec.Kind == OperatorKind.String)
 		{
 			Positive(spec.DecaySeconds, $"{at}'s decay");

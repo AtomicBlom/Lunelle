@@ -128,6 +128,9 @@ public static class PatchCode
 	// A float as C# writes it: the shortest that reads back as the same float
 	private static string F(float value) => value.ToString(CultureInfo.InvariantCulture) + "f";
 
+	// An array of floats as a C# collection expression
+	private static string Floats(float[] values) => $"[{string.Join(", ", values.Select(F))}]";
+
 	private static string Envelope(EnvelopeShape e) =>
 		e == EnvelopeShape.Gate ? "Env.Gate"
 		: e == EnvelopeShape.Struck(e.Decay) ? $"Env.Decay({F(e.Decay)})"
@@ -146,6 +149,7 @@ public static class PatchCode
 		var text = o.Kind switch
 		{
 			OperatorKind.Sine => $"p.Sine({F(o.Ratio)}, {Envelope(o.Envelope)}{LevelArgs(o, false)})",
+			OperatorKind.Harmonics => $"p.Harmonics({Floats(o.Harmonics)}, {F(o.Ratio)}, {Envelope(o.Envelope)}{LevelArgs(o, false)}{(o.HarmonicPhases.Length > 0 ? $", phases: {Floats(o.HarmonicPhases)}" : "")})",
 			OperatorKind.Wave => $"p.Wave(Waveform.{o.Waveform}, {F(o.Ratio)}, {Envelope(o.Envelope)}{LevelArgs(o, pulseWidth)}{(pulseWidth ? $", pulseWidth: {F(o.PulseWidth)}" : "")})",
 			OperatorKind.Noise => $"p.Noise({Envelope(o.Envelope)}{LevelArgs(o, o.Pink)}{(o.Pink ? ", pink: true" : "")})",
 			OperatorKind.Level => $"p.Level({Envelope(o.Envelope)}{LevelArgs(o, false)})",

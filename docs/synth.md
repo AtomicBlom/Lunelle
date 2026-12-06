@@ -50,6 +50,7 @@ the filters, with key tracking, velocity and an envelope of their own.
 | Operator | What it makes |
 |---|---|
 | `Sine(ratio, envelope, level, velocity)` | A sine at `ratio` times the note, phase-modulated by any operators before it (FM), with feedback on itself |
+| `Harmonics(harmonics, ratio, envelope, …, phases)` | A wave of up to 64 harmonics at the levels (and phases) given, band-limited at every pitch: modulated and fed back as a `Sine` is, so a sampled tone's spectrum, or a carrier richer than a sine |
 | `Wave(waveform, ratio, …)` | A band-limited saw or pulse |
 | `Noise(envelope, …, pink)` | White or pink noise |
 | `Level(envelope, …)` | Its envelope as a level: a breath's pressure |
@@ -76,7 +77,7 @@ steadily does nearly all it will do in its first few steps: from 100 Hz to 6.4 k
 
 **The routing rule: an operator is modulated or driven only by one made before it.** So the operators render in
 order, each reading the blocks of those before. `Build` checks the rest too, and throws a `PatchException` naming the
-patch: at most 16 operators; at least one heard; modulators and feedback on a `Sine` only, drivers on a `String`, a
+patch: at most 16 operators; at least one heard; modulators and feedback on a `Sine` or `Harmonics` only, one to 64 harmonics, not all 0, and a phase for each or none; drivers on a `String`, a
 `Tube` or `Modes` only; at most two strings and one tube a patch; a tube and modes driven; one to eight modes; a sample
 with samples. It checks every number as well, so the voice never meets one it can't play: ratios, a filter's cutoff and
 Q, a string's and a mode's decay above 0; levels, detune and feedback finite; times and sends 0 or more; velocity,
@@ -750,7 +751,7 @@ differs from a new spec's defaults is written, so `Write` then `Read` gives back
 }
 ```
 
-A kind is `sine`, `saw`, `pulse`, `noise`, `level`, `string`, `tube` or `modes`; a sampled operator can't be data. An
+A kind is `sine`, `harmonics` (with `"harmonics"`, the levels, and `"harmonicPhases"`, in cycles), `saw`, `pulse`, `noise`, `level`, `string`, `tube` or `modes`; a sampled operator can't be data. An
 envelope is `"gate"`, `"decay s"` or `"adsr a d s r"`; a mode `"at ratio seconds [level]"` or `"fixed hz seconds
 [level]"`; a macro its number.
 

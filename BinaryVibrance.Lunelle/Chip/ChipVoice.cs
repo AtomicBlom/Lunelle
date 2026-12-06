@@ -375,7 +375,7 @@ internal sealed class ChipVoice
 			ref var op = ref _ops[i];
 			// An operator whose envelope has died is silence until the next note gates it: a 50 ms click on a long note costs
 			// nothing after its 50 ms
-			if (op.Env.IsIdle && spec.Kind is OperatorKind.Sine or OperatorKind.Wave or OperatorKind.Noise or OperatorKind.Level)
+			if (op.Env.IsIdle && spec.Kind is OperatorKind.Sine or OperatorKind.Harmonics or OperatorKind.Wave or OperatorKind.Noise or OperatorKind.Level)
 			{
 				Array.Clear(output, 0, n);
 				continue;
@@ -397,6 +397,7 @@ internal sealed class ChipVoice
 			switch (spec.Kind)
 			{
 				case OperatorKind.Sine: RenderSine(ref op, spec, scratch, output, n, dt, _env); break;
+				case OperatorKind.Harmonics: RenderHarmonics(ref op, spec, scratch, output, n, dt, _env); break;
 				case OperatorKind.Wave: RenderWave(ref op, spec, output, n, dt, _env); break;
 				case OperatorKind.Noise: RenderNoise(ref op, spec, output, n, _env); break;
 				case OperatorKind.Level: env.CopyTo(output); break;
@@ -704,6 +705,36 @@ internal sealed class ChipVoice
 			for (var j = 0; j < modulators.Length; j++)
 				m += modulators[j].Index * scratch[modulators[j].Operator][s];
 			var y = SineTable.At(phase + m * Cycles + feedback * (y1 + y2)) * e[s];
+			y2 = y1;
+			y1 = y;
+			o[s] = y;
+			phase += dt;
+			if (phase >= 1f)
+				phase -= MathF.Floor(phase);
+		}
+		op.Phase = phase;
+		op.Y1 = y1;
+		op.Y2 = y2;
+	}
+
+	// A harmonic wave, modulated and fed back as a sine is: its table the one holding every harmonic under the note's Nyquist
+	private static void RenderHarmonics(ref OpState op, OperatorSpec spec, float[][] scratch, float[] output, int n, float dt, float[] env)
+	{
+		const float Cycles = 1f / TwoPi;
+		var table = spec.Table!.For(dt);
+		var modulators = spec.Modulators;
+		var feedback = spec.Feedback * 0.5f * Cycles;
+		var phase = op.Phase;
+		var y1 = op.Y1;
+		var y2 = op.Y2;
+		var o = output.AsSpan(0, n);
+		var e = env.AsSpan(0, n);
+		for (var s = 0; s < o.Length; s++)
+		{
+			var m = 0f;
+			for (var j = 0; j < modulators.Length; j++)
+				m += modulators[j].Index * scratch[modulators[j].Operator][s];
+			var y = HarmonicTable.At(table, phase + m * Cycles + feedback * (y1 + y2)) * e[s];
 			y2 = y1;
 			y1 = y;
 			o[s] = y;

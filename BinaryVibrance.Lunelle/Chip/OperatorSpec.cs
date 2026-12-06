@@ -33,10 +33,10 @@ public sealed record OperatorSpec
 	/// <summary>How much its level follows the note's velocity: 0 ignores it, 1 scales fully with it.</summary>
 	public float Velocity { get; init; }
 
-	/// <summary>A <see cref="OperatorKind.Sine"/> fed back into its own phase, in radians: 0 is pure, more grows toward a saw.</summary>
+	/// <summary>A <see cref="OperatorKind.Sine"/> or <see cref="OperatorKind.Harmonics"/> fed back into its own phase, in radians: 0 is pure, more grows toward a saw.</summary>
 	public float Feedback { get; init; }
 
-	/// <summary>The operators phase-modulating a <see cref="OperatorKind.Sine"/>, each made before it.</summary>
+	/// <summary>The operators phase-modulating a <see cref="OperatorKind.Sine"/> or <see cref="OperatorKind.Harmonics"/>, each made before it.</summary>
 	public Modulation[] Modulators { get; init; } = [];
 
 	/// <summary>The operators exciting a <see cref="OperatorKind.String"/> or <see cref="OperatorKind.Tube"/>, each made before it.</summary>
@@ -47,6 +47,18 @@ public sealed record OperatorSpec
 
 	/// <summary>A pulse's width, 0 to 1: 0.5 is a square.</summary>
 	public float PulseWidth { get; init; } = 0.5f;
+
+	/// <summary>
+	/// A <see cref="OperatorKind.Harmonics"/> wave's harmonics: the level of each, the fundamental first, at most
+	/// <see cref="HarmonicTable.MaxHarmonics"/>. The wave is scaled so its peak is 1, so only how they stand to each other counts.
+	/// </summary>
+	public float[] Harmonics { get; init; } = [];
+
+	/// <summary>Where each harmonic starts in its own cycle, 0 to 1, in the order of <see cref="Harmonics"/>: none is all at 0.</summary>
+	public float[] HarmonicPhases { get; init; } = [];
+
+	/// <summary>A <see cref="OperatorKind.Harmonics"/> wave's tables, written by <see cref="Patch.Build"/> from <see cref="Harmonics"/>.</summary>
+	internal HarmonicTable? Table { get; init; }
 
 	/// <summary>A <see cref="OperatorKind.Noise"/> made pink: the same energy in every octave, softer than white.</summary>
 	public bool Pink { get; init; }
