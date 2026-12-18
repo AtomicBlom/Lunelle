@@ -2,7 +2,8 @@ namespace BinaryVibrance.Lunelle.Chip;
 
 /// <summary>
 /// An instrument as the chip's core holds it: made whole on the game thread (so the audio thread allocates nothing to
-/// add it), then owned by the core. A patch, or a kit with a one-operator patch made for each sampled piece.
+/// add it), then owned by the core. A patch, or a kit: a one-operator patch made for each sampled piece, and each
+/// synthesised piece's patch at the piece's gain and pan.
 /// </summary>
 internal sealed class ChipInstrumentState
 {
@@ -21,7 +22,14 @@ internal sealed class ChipInstrumentState
 		for (var i = 0; i < PiecePatches.Length; i++)
 		{
 			var piece = kit.Pieces[i];
-			PiecePatches[i] = piece.Patch ?? SampledPiece(kit, piece);
+			// A piece made of a patch plays it at the piece's gain and pan too, as a sampled piece does, each added to the
+			// patch's own. The copy keeps to Build's rules without Build: DrumKit checked the piece's gain is finite as Build
+			// checked the patch's, and the pans' sum is held to -1..1, where the voice then adds a note's pan to it
+			PiecePatches[i] = piece.Patch is { } patch
+				? piece.GainDb == 0f && piece.Pan == 0f
+					? patch
+					: patch with { GainDb = patch.GainDb + piece.GainDb, Pan = Math.Clamp(patch.Pan + piece.Pan, -1f, 1f) }
+				: SampledPiece(kit, piece);
 		}
 	}
 
