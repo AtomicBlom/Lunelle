@@ -154,6 +154,9 @@ manifest and the piece.
 A piece can be a patch in place of layers, `{ "piece": "kick", "patch": "breaks-kick", "choke": 0 }`, synthesised as
 `FromPatches` makes it: `DrumKit.Load(read, path, patch)` finds each by name through `patch`, and a piece naming both a
 patch and layers, or a patch `patch` doesn't know, is refused. So a synthesised kit can be a file as a sampled one is.
+Its `gainDb` and `pan` apply as a sampled piece's do, on top of the patch's own: the gains add, and so do the pans,
+held within -1 to 1 before a note's pan is added (a patch at 0.8 in a piece at 0.5 sits at 1, and a copy of the hit
+panned -0.5 by `NoteCopy.Pan` sits at 0.5).
 
 ## 3. The chip: `SynthChip`
 

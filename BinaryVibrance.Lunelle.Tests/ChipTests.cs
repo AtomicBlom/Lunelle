@@ -281,20 +281,40 @@ public class ChipTests
 		(Kit.HatClosed, Patch.Build("closed", p => p.Out(p.Noise(Env.Decay(0.04f), 0.5f))), 1),
 		(Kit.HatOpen, Patch.Build("open", p => p.Out(p.Noise(Env.Decay(0.35f), 0.5f))), 1));
 
-	[Test]
-	public void A_piece_made_of_a_patch_plays_at_its_pieces_gain()
+	// A hat made of a patch at its own gain and pan, hit as a kit's piece at the piece's: its left and right levels
+	private static (float Left, float Right) PatchPieceLevels(float patchGainDb, float patchPan, float pieceGainDb, float piecePan)
 	{
-		float Level(float gainDb)
+		var patch = Patch.Build("closed", p =>
 		{
-			var patch = Patch.Build("closed", p => p.Out(p.Noise(Env.Decay(0.3f), 0.5f)));
-			var kit = new DrumKit("hats", new DrumKitPiece(Kit.HatClosed, [], GainDb: gainDb, Patch: patch));
-			using var rig = new ChipRig();
-			rig.Chip.Hit(rig.Chip.AddKit(kit), Kit.HatClosed, 1f);
-			rig.Seconds(0.1);
-			return rig.RmsLeft(0.0, 0.1);
-		}
+			p.Out(p.Noise(Env.Decay(0.3f), 0.5f));
+			p.Gain(patchGainDb);
+			p.Pan(patchPan);
+		});
+		var kit = new DrumKit("hats", new DrumKitPiece(Kit.HatClosed, [], GainDb: pieceGainDb, Pan: piecePan, Patch: patch));
+		using var rig = new ChipRig();
+		rig.Chip.Hit(rig.Chip.AddKit(kit), Kit.HatClosed, 1f);
+		rig.Seconds(0.1);
+		return (rig.RmsLeft(0.0, 0.1), AudioAnalysis.Rms(rig.Right(0.0, 0.1)));
+	}
 
-		(20f * MathF.Log10(Level(-6f) / Level(0f))).ShouldBe(-6f, 0.1f);
+	[Test]
+	public void A_piece_made_of_a_patch_plays_at_its_pieces_gain_on_top_of_the_patchs_own()
+	{
+		// The patch's own -3 dB stays, and the piece's -6 dB is taken from there: the piece's gain in place of the
+		// patch's would be only 3 dB down
+		var alone = PatchPieceLevels(-3f, 0f, 0f, 0f).Left;
+		AudioAnalysis.ToDb(PatchPieceLevels(-3f, 0f, -6f, 0f).Left / alone).ShouldBe(-6f, 0.1f);
+	}
+
+	[Test]
+	public void A_piece_made_of_a_patch_sits_at_its_pieces_pan_on_top_of_the_patchs_own()
+	{
+		var right = PatchPieceLevels(0f, 0f, 0f, 1f);
+		right.Left.ShouldBeLessThan(right.Right * 1e-3f);
+
+		// A patch panned half right, in a piece panned half left, is back in the middle
+		var middle = PatchPieceLevels(0f, 0.5f, 0f, -0.5f);
+		AudioAnalysis.ToDb(middle.Left / middle.Right).ShouldBe(0f, 0.05f);
 	}
 
 	[Test]
