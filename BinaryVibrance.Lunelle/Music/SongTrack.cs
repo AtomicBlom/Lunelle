@@ -58,7 +58,10 @@ public sealed class SongTrack
 		return this;
 	}
 
-	/// <summary>Where it sits, -1 left to 1 right.</summary>
+	/// <summary>
+	/// Where it sits, -1 left to 1 right: added to its patch's own pan, or on a kit's track to each piece's, and held
+	/// within -1 to 1. A kit's track places its hits as a patch's places its notes.
+	/// </summary>
 	/// <exception cref="ArgumentOutOfRangeException">A pan outside -1 to 1.</exception>
 	public SongTrack Pan(float pan)
 	{

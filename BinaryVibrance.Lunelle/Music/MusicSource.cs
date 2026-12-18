@@ -826,7 +826,7 @@ internal sealed class MusicSource : AudioSource
 		// after the one that made it (its own track's), or through all of another track's that plays it
 		var hit = e.Piece >= 0;
 		var count = 1;
-		_notes[0] = new NoteOut { Track = placement.Track, Note = e.Note, Velocity = e.Velocity, Pan = hit ? 0f : tracks[placement.Track].Pan, Gain = 1f };
+		_notes[0] = new NoteOut { Track = placement.Track, Note = e.Note, Velocity = e.Velocity, Pan = tracks[placement.Track].Pan, Gain = 1f };
 		for (var i = 0; i < count; i++)
 		{
 			var stages = tracks[_notes[i].Track].NoteStages;
@@ -853,7 +853,7 @@ internal sealed class MusicSource : AudioSource
 						Delay = x.Delay + wait,
 						Note = hit ? x.Note : x.Note + copy.Semitones + copy.Cents.At(cues) / 100f,
 						Velocity = Math.Clamp(x.Velocity * copy.VelocityScale, 0f, 1f),
-						Pan = copy.HasPan ? copy.Pan.At(cues) : copy.Target < 0 || hit ? x.Pan : tracks[target].Pan,
+						Pan = copy.HasPan ? copy.Pan.At(cues) : copy.Target < 0 ? x.Pan : tracks[target].Pan,
 						Gain = x.Gain * Units.DbToGain(copy.LevelDb.At(cues)),
 						Stage = copy.Target < 0 ? s + 1 : 0,
 						Depth = depth,

@@ -1,4 +1,5 @@
 using BinaryVibrance.Sirrow.Dsp;
+using BinaryVibrance.Lunelle.Chip;
 using BinaryVibrance.Lunelle.Music;
 
 namespace BinaryVibrance.Lunelle.Tests;
@@ -256,5 +257,34 @@ public class SequencerTests
 		rig.Step(MusicRig.Bar / 2);
 
 		ShouldBeNear(MusicRig.Onsets(rig.Left())[1], 16_000);
+	}
+
+	[Test]
+	public void A_kit_tracks_pan_places_its_hits_on_top_of_its_pieces_own()
+	{
+		static (float Left, float Right) Heard(float piecePan, float trackPan)
+		{
+			var click = Patch.Build("click", p =>
+			{
+				p.Out(p.Sine(1f, Env.Decay(0.01f)).Fixed(1000f));
+				p.Pan(piecePan);
+			});
+			var song = new Song("kit pan");
+			var drums = song.Track("drums", DrumKit.FromPatches("clicks", (Kit.Kick, click, 0))).Pan(trackPan);
+			song.Section("a", 1).Play(drums, Beat.Eighths((Kit.Kick, "x.x.x.x.")));
+			using var rig = new MusicRig();
+			rig.Player.Play(song);
+			rig.Step(MusicRig.Bar);
+			return (AudioAnalysis.Rms(rig.Left()), AudioAnalysis.Rms(rig.Right()));
+		}
+
+		// A track hard right: its hits are silent on the left
+		var right = Heard(0f, 1f);
+		right.Right.ShouldBeGreaterThan(0.01f);
+		right.Left.ShouldBeLessThan(right.Right * 0.001f);
+		// Added to the piece's own pan, not put in its place: a piece hard left on a track hard right sits in the middle
+		var middle = Heard(-1f, 1f);
+		middle.Right.ShouldBeGreaterThan(0.01f);
+		middle.Left.ShouldBe(middle.Right, middle.Right * 0.01f);
 	}
 }

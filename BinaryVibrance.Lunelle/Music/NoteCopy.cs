@@ -60,9 +60,9 @@ public sealed record NoteCopy
 	public NoteCopy Pan(Cue cue, float from, float to) => this with { PanValue = CopyValue.Following(cue, PanIn(from), PanIn(to)) };
 
 	/// <summary>
-	/// Played by <paramref name="track"/> rather than its note's own: on its patch, at its level, through its group's
-	/// effects, and through its own note effects too. A song warns where those would copy the copy again, unless
-	/// <paramref name="warn"/> is false (it is meant).
+	/// Played by <paramref name="track"/> rather than its note's own: on its patch, at its level and pan (unless
+	/// <see cref="Pan(float)"/> sets the copy's), through its group's effects, and through its own note effects too. A song
+	/// warns where those would copy the copy again, unless <paramref name="warn"/> is false (it is meant).
 	/// </summary>
 	public NoteCopy To(SongTrack track, bool warn = true)
 	{
