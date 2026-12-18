@@ -322,9 +322,10 @@ A song sets its `Tempo` (120), `Meter` (4/4; set it before placing any part, sin
 fixed: changing it, its tracks, sections, macros or placements throws, since what plays was made from it. Build a new
 one to change it, as a rebuild does.
 
-A track is a patch or a kit, with its octave (degree 1's, 4 unless set), level, pan, `Humanise(timingMs, velocity)` (each
-note late by up to twice `timingMs`, `timingMs` on average, never early, the same every time), `Swing(ratio)` (0.667 a
-triplet feel: each off-beat step of the grid moves late before anything is spread off it, so a strum's strings move
+A track is a patch or a kit, with its octave (degree 1's, 4 unless set), level, pan (added to its patch's own, or to
+each kit piece's for its hits, and held within -1 to 1), `Humanise(timingMs, velocity)` (each note late by up to twice
+`timingMs`, `timingMs` on average, never early, the same every time), `Swing(ratio)` (0.667 a triplet feel: each
+off-beat step of the grid moves late before anything is spread off it, so a strum's strings move
 together) and macros, each following a cue or held. Out-of-range values for these throw rather than clamp. Tracks share effects through groups (`Fx` makes the effects). A section is some bars long over
 its chords; `section.Play(track, part)` places a part in it, repeated through the section if shorter, cut at its end if
 longer. A placement can be `Named`, play only `When` a condition holds, follow a cue's `Level`, `EndWith` a fill that
@@ -337,7 +338,7 @@ section as the last bar starts, so a cue changed in that bar is answered at the 
 of each note a 64th later, 4 cents sharp, on the left: a doubled part, as the Mega Drive's songs doubled a channel on
 another a tick late. A copy can be quieter (`Level(db)`, the same tone), softer (`Velocity(share)`, which on FM is
 often darker too), detuned (`Cents`), transposed (`Transpose(12)`, an octave-up echo), panned (`Pan`), or played by
-another track (`To(track)`, on its patch and level and through its effects). Its level, detune and pan can follow a cue.
+another track (`To(track)`, on its patch, level and pan, through its effects). Its level, detune and pan can follow a cue.
 `track.Repeats(NoteTime.Parse("1/8"), 3, -6f, -0.6f, 0.6f)` is an echo: three copies an eighth apart, each 6 dB quieter
 than the last, bouncing left and right. A time is a division of a note (`"1/16"`, `"3/16"`, `"1/8."` dotted, `"1/8t"`
 a triplet), which follows the tempo, or absolute (`"25ms"`, `"0.1s"`).

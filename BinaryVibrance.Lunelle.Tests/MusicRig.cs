@@ -41,6 +41,8 @@ internal sealed class MusicRig : IDisposable
 
 	public float[] Left() => Session.Left();
 
+	public float[] Right() => Session.Right();
+
 	/// <summary>
 	/// Each onset: the first frame after at least 1000 frames of silence where a sample's magnitude passes 0.01.
 	/// </summary>

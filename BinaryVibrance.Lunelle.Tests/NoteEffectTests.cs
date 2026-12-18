@@ -179,6 +179,27 @@ public class NoteEffectTests
 	}
 
 	[Test]
+	public void A_hits_copy_on_another_track_sits_where_that_track_does()
+	{
+		var song = new Song("across");
+		var kit = DrumKit.FromPatches("clicks", (Kit.Kick, MusicRig.Click, 0));
+		var right = song.Track("right", kit).Pan(1f);
+		var drums = song.Track("drums", kit).Pan(-1f).Double(NoteCopy.At("1/8").To(right));
+		song.Section("a", 1).Play(drums, Beat.Eighths((Kit.Kick, "x.......")));
+		using var rig = new MusicRig();
+		rig.Player.Play(song);
+		rig.Step(MusicRig.Beat);
+
+		// The hit on the left, as its track is; its copy an eighth later on the right, as the track playing it is
+		var left = MusicRig.Onsets(rig.Left());
+		left.Count.ShouldBe(1);
+		ShouldBeNear(left[0], 0);
+		var onRight = MusicRig.Onsets(rig.Right());
+		onRight.Count.ShouldBe(1);
+		ShouldBeNear(onRight[0], MusicRig.Beat / 2);
+	}
+
+	[Test]
 	public void Humanising_first_the_copies_echo_the_performance()
 	{
 		static List<int> Played(bool after)
