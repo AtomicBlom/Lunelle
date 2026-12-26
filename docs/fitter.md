@@ -222,8 +222,11 @@ In `tools/analysis/fit.cs` and `tools/analysis/lib/`:
 - **The fast path** (§1), checked against Lunelle by `fit check` (within a decibel a harmonic, feedback included)
   and on every finalist, which is rendered through Lunelle and judged again. A ×0.5 operator doubles the period it
   computes. It drifts from Lunelle where high notes alias (a ×10 carrier at E6).
-- **Genomes** (§2): sine operators, phase-modulation edges, feedback, heard operators, ratio genes, locks, the YM2612's
-  eight algorithms. Not yet: fixed and measured ratios, detune, envelope families searched, the drum templates as
+- **Genomes** (§2): sine, saw and pulse operators, phase-modulation edges, feedback, heard operators, ratio genes, a
+  filter over what's heard (low, band or high pass: cutoff, Q and how far it follows the note), locks, the YM2612's
+  eight algorithms. A filter counts as an operator does in the charge for complexity. In the fast path it's a gain on
+  each harmonic, Lunelle's own response at that frequency. Not yet: noise, struck resonances, strings and tubes, the
+  filter's envelope, drive. Not yet: fixed and measured ratios, detune, envelope families searched, the drum templates as
   locked genomes.
 - **Search** (§3): CMA-ES for the numbers; rounds of successive halving (120, 500, 1600 scorings), survivors kept by
   shape first, children by mutation starting from their parent's numbers. `--open` unlocks the structure. Grouping is

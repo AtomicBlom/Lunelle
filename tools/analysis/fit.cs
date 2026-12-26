@@ -38,6 +38,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Analysis;
 using Analysis.Fit;
+using BinaryVibrance.Lunelle.Chip;
 using BinaryVibrance.Lunelle.Music;
 using Pitch = Analysis.Fit.Pitch;
 
@@ -324,6 +325,9 @@ static void Check(double midi, string? patchPath)
 		("feedback", new Genome([new OpGene(1, true, true)], []), [1, 0.5]),
 		("2 carriers", new Genome([new OpGene(3, false, true), new OpGene(1, false, true)], []), [0.8, 1]),
 		("alg5", Genome.Algorithm(5, [2, 1, 2, 4]), [0.7, 1, 0.9, 0.8, 0.4]),
+		("saw", new Genome([new OpGene(1, false, true, OpKind.Saw)], []), [1]),
+		("pulse", new Genome([new OpGene(1, false, true, OpKind.Pulse)], []), [1, 0.5]),
+		("saw, low-pass", new Genome([new OpGene(1, false, true, OpKind.Saw)], []) { Filter = FilterKind.LowPass }, [1, 0.5, 0.6]),
 		("high ratio", new Genome([new OpGene(15, false, false), new OpGene(1, false, true)], [(0, 1)]), [0.6, 1]),
 	};
 	if (patchPath is not null && Prior.FromPatch(JsonNode.Parse(File.ReadAllText(patchPath))!.AsObject()) is { } fromFile)
@@ -333,6 +337,8 @@ static void Check(double midi, string? patchPath)
 		var (levels, fb) = g.Numbers(u);
 		var (snapped, period) = FastPath.Snap(Pitch.Hz(midi));
 		var fast = FastPath.Tone(g, levels, fb, period, 12, 20000);
+		if (g.FilterFor(Pitch.Midi(snapped), u) is { } filter)
+			fast = filter.Through(fast, snapped, FastPath.Rate);
 		var audio = Listen.Render(g.ToPatch(u, name, "gate", "gate"), Pitch.Midi(snapped), 0.6, 0.8);
 		var full = Harmonics.FromAudio(audio, Listen.Rate, snapped, Listen.Rate / 10, 12, 20000);
 		var fs = fast.Power.Skip(1).Sum();

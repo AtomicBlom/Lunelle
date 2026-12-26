@@ -1,17 +1,58 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using BinaryVibrance.Lunelle.Chip;
 
 namespace Analysis.Fit;
 
-/// <summary>
-/// One operator's genes: a sine at a ratio of the note (one of <see cref="Genome.Ratios"/>), feeding back on itself or
-/// not, heard or not. Its numbers (level, feedback) are searched; its genes are changed by mutation.
-/// </summary>
-public sealed record OpGene(double Ratio, bool Feedback, bool Heard);
+/// <summary>What an operator makes. Only a sine can be modulated or feed back, as in Lunelle; any of them can modulate.</summary>
+public enum OpKind { Sine, Saw, Pulse }
 
 /// <summary>
-/// A patch's structure as data: sine operators in order, phase-modulation edges from earlier to later operators (so
-/// every genome is a patch Lunelle will build, and no rewiring can make a loop), which are heard, and locks.
+/// One operator's genes: a wave at a ratio of the note (one of <see cref="Genome.Ratios"/>), feeding back on itself or
+/// not, heard or not. Its numbers (level, and a sine's feedback or a pulse's width) are searched; its genes are changed by
+/// mutation.
+/// </summary>
+public sealed record OpGene(double Ratio, bool Feedback, bool Heard, OpKind Kind = OpKind.Sine)
+{
+	/// <summary>Whether it has a second number: feedback, or a pulse's width.</summary>
+	public bool HasOwn => Feedback || Kind == OpKind.Pulse;
+}
+
+/// <summary>A patch's filter at one note.</summary>
+public readonly record struct FilterNow(FilterKind Kind, double Hz, double Q)
+{
+	/// <summary>The power it passes at a frequency: Lunelle's own filter (<c>Svf</c>), whose response at a rate is exactly this.</summary>
+	public double Power(double hz, int rate)
+	{
+		if (hz >= rate / 2.0)
+			return 0;
+		var s = Math.Tan(Math.PI * hz / rate) / Math.Tan(Math.PI * Math.Clamp(Hz, 20, 0.45 * rate) / rate);
+		var k = 1 / Math.Max(Q, 0.3);
+		var under = (1 - s * s) * (1 - s * s) + k * k * s * s;
+		return Kind switch { FilterKind.LowPass => 1, FilterKind.BandPass => k * k * s * s, _ => s * s * s * s } / under;
+	}
+
+	/// <summary>A tone through it. Noise is taken as white, so a low-pass takes away more of it than of the tone.</summary>
+	public Harmonics Through(Harmonics tone, double f0, int rate)
+	{
+		var power = new double[tone.Power.Length];
+		double before = 0, after = 0, noise = 0;
+		for (var k = 1; k < power.Length; k++)
+		{
+			power[k] = tone.Power[k] * Power(k * f0, rate);
+			before += tone.Power[k];
+			after += power[k];
+		}
+		const int steps = 24;
+		for (var i = 0; i < steps; i++)
+			noise += Power((i + 0.5) * rate / 2 / steps, rate) / steps;
+		return tone with { Power = power, NoiseDb = tone.NoiseDb + 10 * Math.Log10((noise + 1e-12) * (before + 1e-30) / (after + 1e-30)) };
+	}
+}
+
+/// <summary>
+/// A patch's structure as data: operators in order, phase-modulation edges from earlier to later operators (so
+/// every genome is a patch Lunelle will build, and no rewiring can make a loop), which are heard, a filter, and locks.
 /// </summary>
 /// <remarks>
 /// The numbers follow the Mega Drive's conversion, so any genome of four operators with one feedback on the first is a
@@ -37,10 +78,55 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 	/// </summary>
 	public double? Pivot { get; init; }
 
-	/// <summary>The numbers searched, all in 0–1: each operator's level, then each feedback amount, then what follows the keyboard.</summary>
-	public int Dims => Numbered + (Pivot is null ? 0 : 2);
+	/// <summary>The filter over everything heard, or none.</summary>
+	public FilterKind? Filter { get; init; }
 
-	private int Numbered => Ops.Length + Ops.Count(o => o.Feedback);
+	/// <summary>
+	/// The numbers searched, all in 0–1: each operator's level, then each feedback amount or pulse width, then what follows
+	/// the keyboard, then the filter's cutoff, resonance and (where there's a keyboard to follow) tracking.
+	/// </summary>
+	public int Dims => FilterAt + (Filter is null ? 0 : Pivot is null ? 2 : 3);
+
+	/// <summary>How many things there are to turn: the operators, and the filter.</summary>
+	public int Parts => Ops.Length + (Filter is null ? 0 : 1);
+
+	private int Numbered => Ops.Length + Ops.Count(o => o.HasOwn);
+
+	/// <summary>Where the filter's numbers start.</summary>
+	public int FilterAt => Numbered + (Pivot is null ? 0 : 2);
+
+	/// <summary>A filter as good as open: at the top of its range, flat, following the note halfway.</summary>
+	public static readonly double[] FilterOpen = [1, QToUnit(0.7), 0.5];
+
+	private static double QToUnit(double q) => Math.Log2(q / 0.5) / 4;
+
+	/// <summary>Numbers to start a search from, with nothing known: levels well up, a pulse near square, the filter at 2 kHz.</summary>
+	public double[] Middle()
+	{
+		var u = Enumerable.Repeat(0.6, Dims).ToArray();
+		var at = Ops.Length;
+		foreach (var o in Ops)
+			if (o.HasOwn)
+				u[at++] = o.Kind == OpKind.Pulse ? 0.9 : 0.6;
+		if (Pivot is not null)
+			u[at] = u[at + 1] = KeyLevelNone;
+		if (Filter is not null)
+			(FilterOpen.AsSpan(1, Dims - FilterAt - 1)).CopyTo(u.AsSpan(FilterAt + 1));
+		return u;
+	}
+
+	/// <summary>The filter's cutoff at the pivot (100 Hz to 16 kHz), its Q (0.5 to 8), and how far the cutoff follows the note.</summary>
+	private (double Hz, double Q, double Track) FilterNumbers(ReadOnlySpan<double> u) =>
+		(100 * Math.Pow(160, u[FilterAt]), 0.5 * Math.Pow(2, 4 * u[FilterAt + 1]), Pivot is null ? 0 : u[FilterAt + 2]);
+
+	/// <summary>The filter at a note, if it has one.</summary>
+	public FilterNow? FilterFor(double midi, ReadOnlySpan<double> u)
+	{
+		if (Filter is not { } kind)
+			return null;
+		var (hz, q, track) = FilterNumbers(u);
+		return new(kind, hz * Math.Pow(2, track * (midi - (Pivot ?? midi)) / 12), q);
+	}
 
 	/// <summary>Decibels an octave from 0–1: −18 to +6.</summary>
 	public static double KeyLevel(double u) => Math.Round(-18 + 24 * u, 1);
@@ -85,6 +171,10 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 	public static double LevelToUnit(double level) => level <= 0 ? 0 : Math.Clamp(1 + 20 * Math.Log10(level) / 48, 0, 1);
 	public static double FeedbackToUnit(double fb) => Math.Clamp(Math.Sqrt(fb / MaxFeedback), 0, 1);
 
+	/// <summary>A pulse's width from 0–1: a tenth to a square. Past a half it's the same wave upside down.</summary>
+	public static double Width(double u) => 0.1 + 0.4 * u;
+
+	/// <summary>Each operator's level, and its own second number: a sine's feedback, a pulse's width.</summary>
 	public (double[] Levels, double[] Feedback) Numbers(ReadOnlySpan<double> u)
 	{
 		var levels = new double[Ops.Length];
@@ -93,21 +183,23 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 		for (var i = 0; i < Ops.Length; i++)
 		{
 			levels[i] = Level(u[i]);
-			if (Ops[i].Feedback)
-				fb[i] = FeedbackAmount(u[at++]);
+			if (Ops[i].HasOwn)
+				fb[i] = Ops[i].Kind == OpKind.Pulse ? Width(u[at++]) : FeedbackAmount(u[at++]);
 		}
 		return (levels, fb);
 	}
 
 	/// <summary>A short signature: what makes two genomes the same structure (ratios aside).</summary>
 	public string Shape => $"{Ops.Length}:" + string.Join(",", Edges.OrderBy(e => e).Select(e => $"{e.From}>{e.To}"))
-		+ ":h" + string.Join("", Ops.Select(o => o.Heard ? "1" : "0")) + ":f" + string.Join("", Ops.Select(o => o.Feedback ? "1" : "0"));
+		+ ":h" + string.Join("", Ops.Select(o => o.Heard ? "1" : "0")) + ":f" + string.Join("", Ops.Select(o => o.Feedback ? "1" : "0"))
+		+ (Ops.Any(o => o.Kind != OpKind.Sine) ? ":k" + string.Join("", Ops.Select(o => (int)o.Kind)) : "") + (Filter is { } f ? $":{f}" : "");
 
 	public string Key => Shape + ":r" + string.Join(",", Ops.Select(o => o.Ratio.ToString(CultureInfo.InvariantCulture)));
 
 	public override string ToString() => (Name is null ? "" : Name + " ") + string.Join(" ", Ops.Select((o, i) =>
-		$"[{i}{(o.Heard ? "*" : "")} ×{o.Ratio.ToString(CultureInfo.InvariantCulture)}{(o.Feedback ? " fb" : "")}"
-		+ (Edges.Any(e => e.To == i) ? " ←" + string.Join(",", Edges.Where(e => e.To == i).Select(e => e.From)) : "") + "]"));
+		$"[{i}{(o.Heard ? "*" : "")}{(o.Kind == OpKind.Sine ? "" : o.Kind == OpKind.Saw ? " saw" : " pulse")} ×{o.Ratio.ToString(CultureInfo.InvariantCulture)}{(o.Feedback ? " fb" : "")}"
+		+ (Edges.Any(e => e.To == i) ? " ←" + string.Join(",", Edges.Where(e => e.To == i).Select(e => e.From)) : "") + "]"))
+		+ Filter switch { FilterKind.LowPass => " through a low-pass", FilterKind.BandPass => " through a band-pass", FilterKind.HighPass => " through a high-pass", _ => "" };
 
 	/// <summary>The YM2612's eight algorithms, operators in the order they're computed, feedback on the first.</summary>
 	public static Genome Algorithm(int algorithm, double[] ratios)
@@ -133,12 +225,12 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 		return new Genome([.. Enumerable.Range(0, 4).Select(i => new OpGene(ratios[i], i == 0, heard[i]))], edges, true, $"alg{algorithm}");
 	}
 
-	/// <summary>A structure of no chip's: two to six operators wired and heard at random, most ratios low.</summary>
+	/// <summary>A structure of no chip's: one to five operators of any kind, wired and heard at random, most ratios low, half of them filtered.</summary>
 	public static Genome Random(Random rng)
 	{
 		while (true)
 		{
-			var ops = new OpGene[rng.Next(2, 7)];
+			var ops = new OpGene[rng.Next(1, 6)];
 			for (var i = 0; i < ops.Length; i++)
 				ops[i] = new OpGene(rng.Next(2) == 0 ? 1 : Ratios[rng.Next(1, 7)], rng.Next(4) == 0, i == ops.Length - 1 || rng.Next(5) < 2);
 			var edges = new List<(int, int)>();
@@ -146,7 +238,11 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 				for (var from = 0; from < to; from++)
 					if (rng.NextDouble() < 1.2 / ops.Length)
 						edges.Add((from, to));
-			var g = new Genome(ops, [.. edges]);
+			// One in three that nothing modulates is a wave
+			for (var i = 0; i < ops.Length; i++)
+				if (rng.Next(3) == 0 && !edges.Any(e => e.Item2 == i))
+					ops[i] = ops[i] with { Feedback = false, Kind = rng.Next(2) == 0 ? OpKind.Saw : OpKind.Pulse };
+			var g = new Genome(ops, [.. edges]) { Filter = rng.Next(2) == 0 ? FilterKind.LowPass : null };
 			if (g.Valid)
 				return g;
 		}
@@ -167,12 +263,14 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 		var outs = new JsonArray();
 		for (var i = 0; i < Ops.Length; i++)
 		{
-			var o = new JsonObject { ["name"] = $"op{i + 1}", ["kind"] = "sine" };
+			var o = new JsonObject { ["name"] = $"op{i + 1}", ["kind"] = Ops[i].Kind.ToString().ToLowerInvariant() };
 			if (Ops[i].Ratio != 1)
 				o["ratio"] = Ops[i].Ratio;
 			o["envelope"] = Ops[i].Heard ? heardEnvelope : modulatorEnvelope;
 			o["level"] = Math.Round(Math.Max(levels[i], 1e-5), levels[i] < 0.01 ? 7 : 5);
-			if (fb[i] > 0)
+			if (Ops[i].Kind == OpKind.Pulse)
+				o["pulseWidth"] = Math.Round(fb[i], 3);
+			else if (fb[i] > 0)
 				o["feedback"] = Math.Round(fb[i], 4);
 			if (keys[i] != 0)
 				o["keyLevel"] = keys[i];
@@ -183,13 +281,25 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 			if (Ops[i].Heard)
 				outs.Add((JsonNode)new JsonObject { ["op"] = $"op{i + 1}" });
 		}
-		return new JsonObject
+		var patch = new JsonObject
 		{
 			["format"] = "lunelle-patch/2",
 			["about"] = about,
 			["operators"] = ops,
 			["out"] = outs,
 		};
+		if (FilterFor(60, u) is { } filter)
+		{
+			patch["filter"] = new JsonObject
+			{
+				["kind"] = char.ToLowerInvariant(filter.Kind.ToString()[0]) + filter.Kind.ToString()[1..],
+				["cutoff"] = Math.Round(filter.Hz, 1),
+				["q"] = Math.Round(filter.Q, 3),
+			};
+			if (FilterNumbers(u).Track is > 0 and var track)
+				patch["filter"]!["keyTrack"] = Math.Round(track, 3);
+		}
+		return patch;
 	}
 
 	/// <summary>Whether every operator is heard or modulates one that matters, and something is heard.</summary>
@@ -200,6 +310,8 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 			if (Ops.Length == 0 || Ops.Length > MaxOps || !Ops.Any(o => o.Heard))
 				return false;
 			if (Edges.Any(e => e.From >= e.To || e.To >= Ops.Length) || Edges.Distinct().Count() != Edges.Length)
+				return false;
+			if (Ops.Where((o, i) => o.Kind != OpKind.Sine && (o.Feedback || Edges.Any(e => e.To == i))).Any())
 				return false;
 			var live = new bool[Ops.Length];
 			for (var i = Ops.Length - 1; i >= 0; i--)
@@ -219,7 +331,7 @@ public static class Mutations
 	{
 		for (var attempt = 0; attempt < 20; attempt++)
 		{
-			var kind = structure && !g.StructureLocked ? rng.Next(9) : 0;
+			var kind = structure && !g.StructureLocked ? rng.Next(12) : 0;
 			var child = kind switch
 			{
 				0 or 1 => Ratio(g, rng, prior),
@@ -229,13 +341,20 @@ public static class Mutations
 				5 => RemoveEdge(g, rng),
 				6 => MoveEdge(g, rng),
 				7 => g with { Ops = Flip(g.Ops, rng.Next(g.Ops.Length), o => o with { Feedback = !o.Feedback }) },
-				_ => g with { Ops = Flip(g.Ops, rng.Next(g.Ops.Length), o => o with { Heard = !o.Heard }) },
+				8 => g with { Ops = Flip(g.Ops, rng.Next(g.Ops.Length), o => o with { Heard = !o.Heard }) },
+				9 or 10 => g with { Ops = Flip(g.Ops, rng.Next(g.Ops.Length), o => Turned(o, (OpKind)(((int)o.Kind + rng.Next(1, 3)) % 3))) },
+				// Mostly a low-pass, on or off
+				_ => g with { Filter = g.Filter is null ? rng.Next(4) switch { 0 => FilterKind.HighPass, 1 => FilterKind.BandPass, _ => FilterKind.LowPass } : null },
 			};
 			if (child is not null && child.Valid && child.Key != g.Key)
 				return child with { Name = g.Name is null ? null : g.Name.TrimEnd('+') + "+" };
 		}
 		return null;
 	}
+
+	private static OpGene Turned(OpGene o, OpKind kind) => o with { Kind = kind, Feedback = o.Feedback && kind == OpKind.Sine };
+
+	private static OpKind Kind(Random rng, int oneIn) => rng.Next(oneIn) == 0 ? rng.Next(2) == 0 ? OpKind.Saw : OpKind.Pulse : OpKind.Sine;
 
 	private static OpGene[] Flip(OpGene[] ops, int i, Func<OpGene, OpGene> change)
 	{
@@ -263,13 +382,13 @@ public static class Mutations
 			return null;
 		// One time in three a new heard operator, alone
 		if (rng.Next(3) == 0)
-			return g with { Ops = [.. g.Ops, new OpGene(prior?.SampleRatio(rng, true) ?? Genome.Ratios[rng.Next(Genome.Ratios.Length)], false, true)] };
+			return g with { Ops = [.. g.Ops, new OpGene(prior?.SampleRatio(rng, true) ?? Genome.Ratios[rng.Next(Genome.Ratios.Length)], false, true, Kind(rng, 3))] };
 		// Or a new modulator, put before an operator it modulates, the edges after it renumbered
 		var target = rng.Next(g.Ops.Length);
 		var at = rng.Next(target + 1);
 		var ratio = prior?.SampleRatio(rng, false) ?? Genome.Ratios[rng.Next(Genome.Ratios.Length)];
 		var ops = g.Ops.ToList();
-		ops.Insert(at, new OpGene(ratio, rng.Next(4) == 0, false));
+		ops.Insert(at, Turned(new OpGene(ratio, rng.Next(4) == 0, false), Kind(rng, 5)));
 		int Shift(int i) => i >= at ? i + 1 : i;
 		var edges = g.Edges.Select(e => (Shift(e.From), Shift(e.To))).Append((at, Shift(target))).ToArray();
 		return g with { Ops = [.. ops], Edges = edges };
@@ -323,7 +442,7 @@ public static class Mutations
 		var (pl, pf) = (parent.Unit.AsSpan(0, parent.Genome.Ops.Length).ToArray(), new Dictionary<int, double>());
 		var at = parent.Genome.Ops.Length;
 		for (var i = 0; i < parent.Genome.Ops.Length; i++)
-			if (parent.Genome.Ops[i].Feedback)
+			if (parent.Genome.Ops[i].HasOwn)
 				pf[i] = parent.Unit[at++];
 		// Operators line up by position when the count is the same. One was put in or taken out otherwise, and the ones kept are
 		// the parent's own objects: each takes its own numbers along. A new one starts quiet, so the child starts as its parent
@@ -333,12 +452,17 @@ public static class Mutations
 		{
 			var from = same ? i : Array.FindIndex(parent.Genome.Ops, o => ReferenceEquals(o, child.Ops[i]));
 			u[i] = from < 0 ? NewLevel : pl[from];
-			if (child.Ops[i].Feedback)
-				u[fAt++] = pf.TryGetValue(from, out var f) ? f : 0.3;
+			if (child.Ops[i].HasOwn)
+				u[fAt++] = pf.TryGetValue(from, out var f) && parent.Genome.Ops[from].Kind == child.Ops[i].Kind ? f : child.Ops[i].Kind == OpKind.Pulse ? 0.9 : 0.3;
 		}
 		if (child.Pivot is not null)
 			for (var i = 0; i < 2; i++)
 				u[fAt + i] = parent.Genome.Pivot is null ? Genome.KeyLevelNone : parent.Unit[at + i];
+		// A filter put in starts open, so the child starts as its parent
+		for (var i = child.FilterAt; i < u.Length; i++)
+			u[i] = parent.Genome.Filter == child.Filter ? parent.Unit[parent.Genome.FilterAt + i - child.FilterAt] : Genome.FilterOpen[i - child.FilterAt];
+		if (child.Filter is FilterKind.HighPass && parent.Genome.Filter is null)
+			u[child.FilterAt] = 0;
 		return u;
 	}
 }

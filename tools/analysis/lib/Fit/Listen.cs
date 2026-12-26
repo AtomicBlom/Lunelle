@@ -30,6 +30,9 @@ public sealed record Heard(string Label, string Structure, double FastCost, Json
 
 	public int Operators => Patch["operators"]!.AsArray().Count;
 
+	/// <summary>How many things there are to turn: the operators, and the filter.</summary>
+	public int Parts => Operators + (Patch["filter"] is null ? 0 : 1);
+
 	/// <summary>One harmonic wave, not operators.</summary>
 	public bool Harmonic => Patch["operators"]!.AsArray().Any(o => (string?)o!["kind"] == "harmonics");
 }
@@ -50,6 +53,26 @@ public static class Listen
 		chip.Play(instrument, (float)midi, 1f, seconds: (float)hold);
 		session.RenderSeconds(seconds);
 		return [.. session.Left().Select(v => (double)v)];
+	}
+
+	/// <summary>Where the loudest note of a fitted patch peaks.</summary>
+	public const double Peak = 0.5;
+
+	/// <summary>
+	/// The patch with the gain that has its loudest note peak at <see cref="Peak"/>. The search hears a tone's shape and
+	/// not its level, so without this one patch comes out a whisper and the next past full scale, where the mixer clips it.
+	/// </summary>
+	public static JsonObject Levelled(JsonObject patch, Target target)
+	{
+		// Played far down, so nothing clips while it's measured
+		const double down = -40;
+		patch["gain"] = down;
+		var peak = target.Notes.Max(n => Render(patch, n.Midi, target.HoldSeconds, 1).Max(Math.Abs));
+		if (peak > 0)
+			patch["gain"] = Math.Round(down + 20 * Math.Log10(Peak / peak), 1);
+		else
+			patch.Remove("gain");
+		return patch;
 	}
 
 	/// <summary>The share of an operator's level its envelope leaves over the stretch a note's tone is read from, as Lunelle plays it.</summary>
@@ -87,7 +110,7 @@ public static class Listen
 	}
 
 	public static Heard Hear(string label, Scored s, Target target, bool snesStage = false) =>
-		Hear(label, target.Motion.Onto(s.Genome.ToPatch(s.Unit, $"{target.About}: {s.Genome}{s.Genome.KeysText(s.Unit)}", target.HeardEnvelope, target.ModulatorEnvelope)),
+		Hear(label, Levelled(target.Motion.Onto(s.Genome.ToPatch(s.Unit, $"{target.About}: {s.Genome}{s.Genome.KeysText(s.Unit)}", target.HeardEnvelope, target.ModulatorEnvelope)), target),
 			s.Genome + s.Genome.KeysText(s.Unit), s.Cost, s.Genome.HasHalf ? 2 : 1, target, snesStage);
 
 	/// <summary>Any patch, judged as a genome's is: <paramref name="step"/> 2 where it repeats every two of the note's periods.
@@ -159,9 +182,13 @@ public static class Listen
 		return new Heard(label, structure, fastCost, patch, audio, OverNotes.Cost(costs) + (patch["operators"]!.AsArray().Any(o => o!["keyLevel"] is not null) ? Evenness.Charge(own) : 0), env / n0, bright / n0, middleBands) { Rate = rate, Clean = clean, Noise = noise, Costs = costs, LoudnessOffDb = loud.Max(l => Math.Abs(l - loud.Average())) };
 	}
 
-	// A note's level over the stretch its tone is read from
-	private static double Level(double[] x, int rate) =>
-		10 * Math.Log10(x.Skip(rate / 10).Take(rate * 2 / 5).DefaultIfEmpty().Average(v => v * v) + 1e-12);
+	// A note's level over the stretch its tone is read from, about its middle: a narrow pulse's isn't 0
+	private static double Level(double[] x, int rate)
+	{
+		var held = x.Skip(rate / 10).Take(rate * 2 / 5).DefaultIfEmpty().ToArray();
+		var middle = held.Average();
+		return 10 * Math.Log10(held.Average(v => (v - middle) * (v - middle)) + 1e-12);
+	}
 
 	// A patch to be played so many times lower and slower, then sped back up: its envelopes longer, and its levels as they are at the note it's for
 	private static JsonObject Slowed(JsonObject patch, int times)
@@ -179,6 +206,8 @@ public static class Listen
 				op["envelope"] = string.Join(' ', words);
 			}
 		}
+		if (slow["filter"] is JsonObject filter)
+			filter["cutoff"] = (double)filter["cutoff"]! * Math.Pow(times, ((double?)filter["keyTrack"] ?? 0) - 1);
 		foreach (var waver in new[] { "vibrato", "tremolo" })
 			if (slow[waver] is JsonObject w)
 				w["rate"] = (double)w["rate"]! / times;

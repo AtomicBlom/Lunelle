@@ -119,6 +119,6 @@ public static class HarmonicFit
 			log.WriteLine("loop: none of whole periods, so the notes' harmonics only");
 		foreach (var count in Ladder.Where(c => c < notes.Length).Append(notes.Length))
 			candidates.Add(($"notes-{count}", Patch(notes, null, count, target, $"{target.About}: the notes' first {count} harmonics"), $"notes' harmonics ×{count}"));
-		return [.. candidates.AsParallel().Select(c => Listen.Hear(c.Label, c.Patch, c.Structure, double.NaN, 1, target, snesStage)).OrderBy(h => h.FullCost)];
+		return [.. candidates.AsParallel().Select(c => Listen.Hear(c.Label, Listen.Levelled(c.Patch, target), c.Structure, double.NaN, 1, target, snesStage)).OrderBy(h => h.FullCost)];
 	}
 }
