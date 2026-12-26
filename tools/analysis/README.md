@@ -1,0 +1,83 @@
+# Analysis tools
+
+Tools for designing Lunelle's sounds: fitting patches to sounds, and measuring how near they come. None of this ships.
+Unlike the synth, these tools may use outside packages.
+
+`fit.cs` is a file-based app over a library, `lib/Analysis.csproj`. Run it from the repository root:
+
+    dotnet run tools/analysis/fit.cs -c Release -- <command> ...
+
+The design is in `docs/fitter.md`.
+
+## Fitting a sound
+
+    fit sound <reference> <outDir>
+
+A **reference** is any of:
+
+| Reference | What it is |
+|---|---|
+| `lead.wav` | A recording of a note, or a sample with its loop in a `smpl` chunk. |
+| `bank.sf2#Strings` | A SoundFont's instrument, or a sample of it. `fit sf2 bank.sf2 inst` lists them. |
+| `lead.target.json` | A target file, which another tool wrote (below). |
+| `refsDir/kick` | A drum in a folder of references, beside its `refs.json`. |
+
+`--kind pitched` or `--kind drum` says which it is. Left alone, it's told by its name, its loop, and whether it has a
+steady pitch.
+
+**A voice** is fitted two ways at once: as operators, whose wiring and ratios are searched along with their numbers, and
+as one harmonic wave. **The operators win** unless every patch of them is further from the target than the wave by
+`--harmonic-penalty` (0.75, about 4.5 dB a band): an operator's numbers can be turned by ear, a list of harmonics can't,
+so the wave is a fallback. Of operator patches that sound alike, the one with fewer is chosen. It writes
+`chosen.patch.json`, every finalist in `patches/`, and `index.html`, where they're heard beside the reference.
+
+| Option | |
+|---|---|
+| `--notes 48,60,72` | The MIDI notes to fit a sample at. By default its root and the octaves either side, or its instrument's zones. |
+| `--open` | Lets the search leave the YM2612's eight algorithms and four operators. |
+| `--prior p.json` | Starts from a style: `fit prior p.json <patchDir> ...` learns one from a folder of patches. |
+| `--rounds n`, `--seed n` | How long the search runs (6), and its seed (1). |
+| `--harmonic-only` | The wave alone, with no search. |
+
+**A drum** is fitted by a template: `--template kick`, `tom`, `snare`, `snare-thud` or `timpani`, or `--modes 117,174,...`
+for a struck body's measured partials. Without one, it's the template its name says, or the best of them all.
+`--gens`, `--pop` and `--seed` set the search. It writes `<piece>.patch.json`, `.fit.json`, `.wav` and its score `vs-<piece>.*`.
+
+## The other commands
+
+| Command | What it does |
+|---|---|
+| `score <reference> <candidate.wav \| patch.json> <outPrefix>` | Scores a candidate drum: `outPrefix.json`, `.console.wav`, `.clean.wav`. |
+| `rescore <analysisDir> <set>` | Scores a set (`drum-scores/<set>`) again, with the current measures. |
+| `page <analysisDir> <set[=label]> ...` | The drums' listening page, `drum-refs/listen.html`: each reference beside each set. |
+| `prior <out.json> <patchDir> ...` | A style prior from a folder of patches. |
+| `sf2 <file.sf2> [inst \| samples \| extract <regex> <outDir>]` | A SoundFont's contents, or its samples as WAVs. |
+| `play <projectDir> <song> <out.wav> [--export name] [--compare ref.wav]` | Renders a project's song (or `--all` of them into a folder), and compares it with a recording. |
+| `check [--midi n] [--patch p.patch.json]` | The search's fast path against Lunelle, harmonic by harmonic. |
+
+A drum is scored clean and after a console-style degrade (held at the sample's rate, 8-bit): its spectra and band
+envelopes, the attack, the body's waveform below 1 kHz, the first 20 ms' level, and the low partial's pitch. The doc
+comments in `lib/DrumScore.cs` say what each measures.
+
+## Handing it a sound from another tool
+
+A tool that reads some other format references `lib/Analysis.csproj` and builds a `Target` (or a `Reference`, for a
+drum), or writes a target file for `fit sound`:
+
+```json
+{
+  "format": "fit-target/1",
+  "name": "lead",
+  "envelope": "adsr 0.002 0.1 0.8 0.02",
+  "hold": 0.6,
+  "notes": [ { "midi": 60, "wav": "lead-c4.wav" }, { "midi": 72, "wav": "lead-c5.wav" } ],
+  "loop": { "wav": "lead-loop.wav", "period": 64 }
+}
+```
+
+Each note is held for `hold` seconds under the envelope. `loop` (optional) is the sample's loop and its fundamental's
+period in it. `Target.Save` writes one.
+
+## Tests
+
+`tests/` (TUnit) is in the solution, so CI runs it. Its sounds are made in the tests, so it needs no recording.

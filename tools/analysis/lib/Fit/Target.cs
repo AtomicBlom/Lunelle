@@ -1,0 +1,135 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Analysis.Fit;
+
+/// <summary>One note of a target: its reference audio and steady tone, and what the fast path plays it at.</summary>
+public sealed class TargetNote
+{
+	public required double Midi { get; init; }
+	public required double[] Audio { get; init; }
+	public required int Rate { get; init; }
+	public required Harmonics Tone { get; init; }
+	public double[] Bands { get; private set; } = [];
+	public double Centre { get; private set; }
+	public int Period { get; private set; }
+
+	public void Prepare()
+	{
+		Bands = Ear.BandLevels(Tone);
+		Centre = Ear.Centre(Tone);
+		Period = FastPath.Snap(Tone.F0).Period;
+	}
+
+	/// <summary>A note heard from its start at pitch <paramref name="midi"/>, or null where it's silent: no tone to fit.</summary>
+	public static TargetNote? From(double[] audio, int rate, double midi, double maxHz)
+	{
+		var tone = Harmonics.FromAudio(audio, rate, Pitch.Hz(midi), rate / 10, 60, maxHz);
+		if (tone.Power.Skip(1).Sum() <= 1e-12)
+			return null;
+		var n = new TargetNote { Midi = midi, Audio = audio, Rate = rate, Tone = tone };
+		n.Prepare();
+		return n;
+	}
+}
+
+/// <summary>A sampled voice's loop: its samples, and its fundamental's period in them.</summary>
+public sealed record LoopWave(double[] Samples, double Period);
+
+/// <summary>
+/// What a fit aims at: a voice at the notes it plays, with the envelope it's known to have. It comes from a recording, a
+/// looped sample, a SoundFont's instrument (<see cref="Sources"/>), or a target file (<c>fit-target/1</c>), which is how
+/// a tool that reads some other format hands a voice to the fitter.
+/// </summary>
+public sealed class Target
+{
+	public const string Format = "fit-target/1";
+
+	public required string Name { get; init; }
+	public required TargetNote[] Notes { get; init; }
+	public required double MaxHz { get; init; }
+	public required string HeardEnvelope { get; init; }
+	public required string ModulatorEnvelope { get; init; }
+	public double HoldSeconds { get; init; } = 0.6;
+	public string About { get; init; } = "";
+
+	/// <summary>The sample's loop, where it has one: its harmonics can be read off it exactly.</summary>
+	public LoopWave? Loop { get; init; }
+
+	/// <summary>An envelope's modulators: its attack and release, held open between, so the tone they make stays steady.</summary>
+	public static string ModulatorsOf(string envelope) =>
+		envelope.Split(' ') is ["adsr", var a, _, _, var r, ..] ? $"adsr {a} 0 1 {r}" : envelope;
+
+	/// <summary>Writes the target's file at <paramref name="path"/>, its audio as WAVs beside it.</summary>
+	public void Save(string path)
+	{
+		var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
+		Directory.CreateDirectory(dir);
+		var stem = Path.GetFileName(path).Split('.')[0];
+		var notes = new JsonArray();
+		for (var i = 0; i < Notes.Length; i++)
+		{
+			var wav = $"{stem}-note-{i}.wav";
+			Wav.Write(Path.Combine(dir, wav), Notes[i].Audio, Notes[i].Rate);
+			notes.Add((JsonNode)new JsonObject { ["midi"] = Notes[i].Midi, ["wav"] = wav });
+		}
+		var json = new JsonObject
+		{
+			["format"] = Format,
+			["name"] = Name,
+			["about"] = About,
+			["envelope"] = HeardEnvelope,
+			["modulatorEnvelope"] = ModulatorEnvelope,
+			["hold"] = HoldSeconds,
+			["maxHz"] = MaxHz,
+			["notes"] = notes,
+		};
+		if (Loop is { } loop)
+		{
+			Wav.Write(Path.Combine(dir, $"{stem}-loop.wav"), Scaled(loop.Samples));
+			json["loop"] = new JsonObject { ["wav"] = $"{stem}-loop.wav", ["period"] = loop.Period };
+		}
+		File.WriteAllText(path, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+		// Only the loop's shape is read, so it's written as loud as it goes
+		static double[] Scaled(double[] x)
+		{
+			var top = Math.Max(1e-12, x.Max(Math.Abs));
+			return [.. x.Select(v => v / top)];
+		}
+	}
+
+	public static Target Load(string path)
+	{
+		var j = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+		if ((string?)j["format"] != Format)
+			throw new InvalidDataException($"{path} isn't a target file (\"format\": \"{Format}\")");
+		var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
+		var maxHz = (double?)j["maxHz"] ?? 15000;
+		var notes = new List<TargetNote>();
+		foreach (var n in j["notes"]!.AsArray())
+		{
+			var (audio, rate) = Wav.Read(Path.Combine(dir, (string)n!["wav"]!));
+			if (TargetNote.From(audio, rate, (double)n["midi"]!, maxHz) is { } note)
+				notes.Add(note);
+		}
+		if (notes.Count == 0)
+			throw new InvalidDataException($"{path}: every note is silent");
+		var envelope = (string)j["envelope"]!;
+		return new Target
+		{
+			Name = (string?)j["name"] ?? Path.GetFileName(path).Split('.')[0],
+			About = (string?)j["about"] ?? "",
+			Notes = [.. notes.OrderBy(n => n.Midi)],
+			MaxHz = maxHz,
+			HeardEnvelope = envelope,
+			ModulatorEnvelope = (string?)j["modulatorEnvelope"] ?? ModulatorsOf(envelope),
+			HoldSeconds = (double?)j["hold"] ?? 0.6,
+			Loop = j["loop"] is { } l ? new LoopWave(Wav.Read(Path.Combine(dir, (string)l["wav"]!)).Samples, (double)l["period"]!) : null,
+		};
+	}
+
+	public string Describe() => string.Create(CultureInfo.InvariantCulture,
+		$"{Name}: notes {string.Join(", ", Notes.Select(n => n.Midi.ToString("0.0", CultureInfo.InvariantCulture)))}, envelope {HeardEnvelope}");
+}

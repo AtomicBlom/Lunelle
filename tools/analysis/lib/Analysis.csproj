@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- What fit.cs is built from, as a library: another repository's tools reference it to hand the fitter their own
+	     targets (README.md). It isn't shipped. -->
+	<PropertyGroup>
+		<TargetFramework>net11.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<RootNamespace>Analysis</RootNamespace>
+		<IsPackable>false</IsPackable>
+		<IsAotCompatible>true</IsAotCompatible>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\..\BinaryVibrance.Lunelle\BinaryVibrance.Lunelle.csproj" />
+	</ItemGroup>
+
+</Project>

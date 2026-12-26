@@ -1,0 +1,266 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+
+namespace Analysis.Fit;
+
+/// <summary>
+/// One operator's genes: a sine at a ratio of the note (one of <see cref="Genome.Ratios"/>), feeding back on itself or
+/// not, heard or not. Its numbers (level, feedback) are searched; its genes are changed by mutation.
+/// </summary>
+public sealed record OpGene(double Ratio, bool Feedback, bool Heard);
+
+/// <summary>
+/// A patch's structure as data: sine operators in order, phase-modulation edges from earlier to later operators (so
+/// every genome is a patch Lunelle will build, and no rewiring can make a loop), which are heard, and locks.
+/// </summary>
+/// <remarks>
+/// The numbers follow the Mega Drive's conversion, so any genome of four operators with one feedback on the first is a
+/// YM2612 voice: an edge's index is 8π times the modulator's level (its TL), feedback is in radians up to 4π (the chip's
+/// FB 7), and a heard operator's level is its loudness.
+/// </remarks>
+public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool StructureLocked = false, string? Name = null)
+{
+	public const double Index = 8 * Math.PI;
+	public const double MaxFeedback = 4 * Math.PI;
+	public const int MaxOps = 8;
+
+	/// <summary>The ratios a gene may take: half and whole multiples, as the YM2612's MUL.</summary>
+	public static readonly double[] Ratios = [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+	/// <summary>The numbers searched: each operator's level, then each feedback amount, all in 0–1.</summary>
+	/// <summary>Whether an operator sits at half the note, so the tone repeats every two of its periods.</summary>
+	public bool HasHalf => Ops.Any(o => o.Ratio % 1 != 0);
+
+	public int Dims => Ops.Length + Ops.Count(o => o.Feedback);
+
+	/// <summary>Levels from 0–1: −48 dB to 0 dB, and exactly 0 at the bottom (an operator the search turned off).</summary>
+	public static double Level(double u) => u < 0.02 ? 0 : Math.Pow(10, -48 * (1 - u) / 20);
+
+	/// <summary>Feedback from 0–1, finer near 0 where small amounts already change the tone.</summary>
+	public static double FeedbackAmount(double u) => MaxFeedback * u * u;
+
+	public static double LevelToUnit(double level) => level <= 0 ? 0 : Math.Clamp(1 + 20 * Math.Log10(level) / 48, 0, 1);
+	public static double FeedbackToUnit(double fb) => Math.Clamp(Math.Sqrt(fb / MaxFeedback), 0, 1);
+
+	public (double[] Levels, double[] Feedback) Numbers(ReadOnlySpan<double> u)
+	{
+		var levels = new double[Ops.Length];
+		var fb = new double[Ops.Length];
+		var at = Ops.Length;
+		for (var i = 0; i < Ops.Length; i++)
+		{
+			levels[i] = Level(u[i]);
+			if (Ops[i].Feedback)
+				fb[i] = FeedbackAmount(u[at++]);
+		}
+		return (levels, fb);
+	}
+
+	/// <summary>A short signature: what makes two genomes the same structure (ratios aside).</summary>
+	public string Shape => $"{Ops.Length}:" + string.Join(",", Edges.OrderBy(e => e).Select(e => $"{e.From}>{e.To}"))
+		+ ":h" + string.Join("", Ops.Select(o => o.Heard ? "1" : "0")) + ":f" + string.Join("", Ops.Select(o => o.Feedback ? "1" : "0"));
+
+	public string Key => Shape + ":r" + string.Join(",", Ops.Select(o => o.Ratio.ToString(CultureInfo.InvariantCulture)));
+
+	public override string ToString() => (Name is null ? "" : Name + " ") + string.Join(" ", Ops.Select((o, i) =>
+		$"[{i}{(o.Heard ? "*" : "")} ×{o.Ratio.ToString(CultureInfo.InvariantCulture)}{(o.Feedback ? " fb" : "")}"
+		+ (Edges.Any(e => e.To == i) ? " ←" + string.Join(",", Edges.Where(e => e.To == i).Select(e => e.From)) : "") + "]"));
+
+	/// <summary>The YM2612's eight algorithms, operators in the order they're computed, feedback on the first.</summary>
+	public static Genome Algorithm(int algorithm, double[] ratios)
+	{
+		(int, int)[] edges = algorithm switch
+		{
+			0 => [(0, 1), (1, 2), (2, 3)],
+			1 => [(0, 2), (1, 2), (2, 3)],
+			2 => [(0, 3), (1, 2), (2, 3)],
+			3 => [(0, 1), (1, 3), (2, 3)],
+			4 => [(0, 1), (2, 3)],
+			5 => [(0, 1), (0, 2), (0, 3)],
+			6 => [(0, 1)],
+			_ => [],
+		};
+		bool[] heard = algorithm switch
+		{
+			<= 3 => [false, false, false, true],
+			4 => [false, true, false, true],
+			5 or 6 => [false, true, true, true],
+			_ => [true, true, true, true],
+		};
+		return new Genome([.. Enumerable.Range(0, 4).Select(i => new OpGene(ratios[i], i == 0, heard[i]))], edges, true, $"alg{algorithm}");
+	}
+
+	/// <summary>
+	/// A Lunelle patch of this genome with its numbers. Heard operators take <paramref name="heardEnvelope"/> (the
+	/// target's, where it's known), modulators <paramref name="modulatorEnvelope"/>, so the tone holds as the note fades
+	/// as a sample's does (or give both the same for an FM voice whose tone fades with it).
+	/// </summary>
+	public JsonObject ToPatch(ReadOnlySpan<double> u, string about, string heardEnvelope, string modulatorEnvelope)
+	{
+		var (levels, fb) = Numbers(u);
+		var ops = new JsonArray();
+		var outs = new JsonArray();
+		for (var i = 0; i < Ops.Length; i++)
+		{
+			var o = new JsonObject { ["name"] = $"op{i + 1}", ["kind"] = "sine" };
+			if (Ops[i].Ratio != 1)
+				o["ratio"] = Ops[i].Ratio;
+			o["envelope"] = Ops[i].Heard ? heardEnvelope : modulatorEnvelope;
+			o["level"] = Math.Round(Math.Max(levels[i], 1e-5), 5);
+			if (fb[i] > 0)
+				o["feedback"] = Math.Round(fb[i], 4);
+			var mods = Edges.Where(e => e.To == i).Select(e => (JsonNode)new JsonObject { ["op"] = $"op{e.From + 1}", ["index"] = Math.Round(Index, 4) }).ToArray();
+			if (mods.Length > 0)
+				o["modulatedBy"] = new JsonArray(mods);
+			ops.Add((JsonNode)o);
+			if (Ops[i].Heard)
+				outs.Add((JsonNode)new JsonObject { ["op"] = $"op{i + 1}" });
+		}
+		return new JsonObject
+		{
+			["format"] = "lunelle-patch/2",
+			["about"] = about,
+			["operators"] = ops,
+			["out"] = outs,
+		};
+	}
+
+	/// <summary>Whether every operator is heard or modulates one that matters, and something is heard.</summary>
+	public bool Valid
+	{
+		get
+		{
+			if (Ops.Length == 0 || Ops.Length > MaxOps || !Ops.Any(o => o.Heard))
+				return false;
+			if (Edges.Any(e => e.From >= e.To || e.To >= Ops.Length) || Edges.Distinct().Count() != Edges.Length)
+				return false;
+			var live = new bool[Ops.Length];
+			for (var i = Ops.Length - 1; i >= 0; i--)
+				live[i] = Ops[i].Heard || Edges.Any(e => e.From == i && live[e.To]);
+			return live.All(l => l);
+		}
+	}
+}
+
+/// <summary>A genome and its best numbers so far, so a child can start where its parent got to.</summary>
+public sealed record Candidate(Genome Genome, double[] Unit, double Cost);
+
+/// <summary>Changes to a genome's structure and genes, each giving a valid genome or null.</summary>
+public static class Mutations
+{
+	public static Genome? Mutate(Genome g, Random rng, Prior? prior, bool structure)
+	{
+		for (var attempt = 0; attempt < 20; attempt++)
+		{
+			var kind = structure && !g.StructureLocked ? rng.Next(9) : 0;
+			var child = kind switch
+			{
+				0 or 1 => Ratio(g, rng, prior),
+				2 => AddOp(g, rng, prior),
+				3 => RemoveOp(g, rng),
+				4 => AddEdge(g, rng),
+				5 => RemoveEdge(g, rng),
+				6 => MoveEdge(g, rng),
+				7 => g with { Ops = Flip(g.Ops, rng.Next(g.Ops.Length), o => o with { Feedback = !o.Feedback }) },
+				_ => g with { Ops = Flip(g.Ops, rng.Next(g.Ops.Length), o => o with { Heard = !o.Heard }) },
+			};
+			if (child is not null && child.Valid && child.Key != g.Key)
+				return child with { Name = g.Name is null ? null : g.Name.TrimEnd('+') + "+" };
+		}
+		return null;
+	}
+
+	private static OpGene[] Flip(OpGene[] ops, int i, Func<OpGene, OpGene> change)
+	{
+		var o = (OpGene[])ops.Clone();
+		o[i] = change(o[i]);
+		return o;
+	}
+
+	private static Genome Ratio(Genome g, Random rng, Prior? prior)
+	{
+		var i = rng.Next(g.Ops.Length);
+		var r = prior?.SampleRatio(rng, g.Ops[i].Heard) ?? Genome.Ratios[rng.Next(Genome.Ratios.Length)];
+		// Half the time a step to a neighbour, which keeps most of what the tone was
+		if (prior is null && rng.Next(2) == 0)
+		{
+			var at = Array.IndexOf(Genome.Ratios, g.Ops[i].Ratio);
+			r = Genome.Ratios[Math.Clamp(at + (rng.Next(2) == 0 ? -1 : 1), 0, Genome.Ratios.Length - 1)];
+		}
+		return g with { Ops = Flip(g.Ops, i, o => o with { Ratio = r }) };
+	}
+
+	private static Genome? AddOp(Genome g, Random rng, Prior? prior)
+	{
+		if (g.Ops.Length >= Genome.MaxOps)
+			return null;
+		// A new modulator, put before an operator it modulates, the edges after it renumbered
+		var target = rng.Next(g.Ops.Length);
+		var at = rng.Next(target + 1);
+		var ratio = prior?.SampleRatio(rng, false) ?? Genome.Ratios[rng.Next(Genome.Ratios.Length)];
+		var ops = g.Ops.ToList();
+		ops.Insert(at, new OpGene(ratio, rng.Next(4) == 0, false));
+		int Shift(int i) => i >= at ? i + 1 : i;
+		var edges = g.Edges.Select(e => (Shift(e.From), Shift(e.To))).Append((at, Shift(target))).ToArray();
+		return g with { Ops = [.. ops], Edges = edges };
+	}
+
+	private static Genome? RemoveOp(Genome g, Random rng)
+	{
+		if (g.Ops.Length <= 1)
+			return null;
+		var at = rng.Next(g.Ops.Length);
+		int Shift(int i) => i > at ? i - 1 : i;
+		var edges = g.Edges.Where(e => e.From != at && e.To != at).Select(e => (Shift(e.From), Shift(e.To))).ToArray();
+		return g with { Ops = [.. g.Ops.Where((_, i) => i != at)], Edges = edges };
+	}
+
+	private static Genome? AddEdge(Genome g, Random rng)
+	{
+		if (g.Ops.Length < 2)
+			return null;
+		var to = 1 + rng.Next(g.Ops.Length - 1);
+		var from = rng.Next(to);
+		return g with { Edges = [.. g.Edges, (from, to)] };
+	}
+
+	private static Genome? RemoveEdge(Genome g, Random rng)
+	{
+		if (g.Edges.Length == 0)
+			return null;
+		var drop = rng.Next(g.Edges.Length);
+		return g with { Edges = [.. g.Edges.Where((_, i) => i != drop)] };
+	}
+
+	private static Genome? MoveEdge(Genome g, Random rng)
+	{
+		if (g.Edges.Length == 0 || g.Ops.Length < 2)
+			return null;
+		var i = rng.Next(g.Edges.Length);
+		var to = 1 + rng.Next(g.Ops.Length - 1);
+		var edges = (ValueTuple<int, int>[])g.Edges.Clone();
+		edges[i] = (rng.Next(to), to);
+		return g with { Edges = edges };
+	}
+
+	/// <summary>A child's starting numbers: its parent's for every operator it kept, the middle for new ones.</summary>
+	public static double[] Inherit(Candidate parent, Genome child)
+	{
+		var u = new double[child.Dims];
+		var (pl, pf) = (parent.Unit.AsSpan(0, parent.Genome.Ops.Length).ToArray(), new Dictionary<int, double>());
+		var at = parent.Genome.Ops.Length;
+		for (var i = 0; i < parent.Genome.Ops.Length; i++)
+			if (parent.Genome.Ops[i].Feedback)
+				pf[i] = parent.Unit[at++];
+		// Operators line up by position when the count is the same; otherwise the new one starts in the middle
+		var same = parent.Genome.Ops.Length == child.Ops.Length;
+		var fAt = child.Ops.Length;
+		for (var i = 0; i < child.Ops.Length; i++)
+		{
+			u[i] = same ? pl[i] : i < pl.Length ? pl[i] : 0.6;
+			if (child.Ops[i].Feedback)
+				u[fAt++] = same && pf.TryGetValue(i, out var f) ? f : 0.3;
+		}
+		return u;
+	}
+}
