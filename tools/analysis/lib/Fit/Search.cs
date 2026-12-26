@@ -1,0 +1,157 @@
+using System.Collections.Concurrent;
+
+namespace Analysis.Fit;
+
+/// <summary>A scored genome, and where it falls on the palette: brightness against the target's, how hollow, how many operators.</summary>
+public sealed record Scored(Genome Genome, double[] Unit, double Cost, double BrightnessOff, double OddShare);
+
+/// <summary>
+/// The sustained judge, on the fast path: at each of the target's notes, the steady tone's ERB band levels (masked) as
+/// the RMS of their difference in dB (6 dB counting 1), and its brightness, the difference of centres in ERB (half a
+/// band counting 1 alongside it).
+/// </summary>
+public sealed class Judge(Target target)
+{
+	public Target Target => target;
+
+	public (double Cost, double BrightnessOff, double OddShare) Score(Genome g, double[] u)
+	{
+		var (levels, fb) = g.Numbers(u);
+		if (!g.Ops.Where((o, i) => o.Heard && levels[i] > 0).Any())
+			return (100, 0, 0);
+		double cost = 0, bright = 0, odd = 0;
+		foreach (var note in target.Notes)
+		{
+			// Exactly the reference's harmonics, placed at its pitch: the period is snapped, the comparison is not
+			var raw = FastPath.Tone(g, levels, fb, note.Period, note.Tone.Power.Length - 1, double.MaxValue);
+			var tone = raw with { F0 = note.Tone.F0 / raw.Step };
+			if (tone.Power.Skip(1).Sum() <= 1e-20)
+				return (100, 0, 0);
+			var bands = Ear.BandLevels(tone);
+			double sq = 0;
+			var counted = 0;
+			for (var b = 0; b < Ear.Bands; b++)
+			{
+				if (bands[b] <= -50 && note.Bands[b] <= -50)
+					continue;
+				var d = bands[b] - note.Bands[b];
+				sq += d * d;
+				counted++;
+			}
+			var rms = counted > 0 ? Math.Sqrt(sq / counted) : 0;
+			var off = Ear.Centre(tone) - note.Centre;
+			cost += rms / 6 + Math.Abs(off) * 2;
+			bright += off;
+			odd += Ear.OddShare(tone);
+		}
+		var n = target.Notes.Length;
+		return (cost / n, bright / n, odd / n);
+	}
+}
+
+/// <summary>
+/// The palette (MAP-Elites): the best patch found in each cell of operator count × brightness against the target (in
+/// quarter ERB steps, ±1.5) × odd harmonics' share (in fifths). Every scoring is offered to it, so it fills as the
+/// search runs, and ends as a set of voices near the target, each different from the rest.
+/// </summary>
+public sealed class Palette
+{
+	private readonly ConcurrentDictionary<(int, int, int), Scored> _cells = new();
+
+	public void Offer(Scored s)
+	{
+		var key = (s.Genome.Ops.Length, (int)Math.Round(Math.Clamp(s.BrightnessOff, -1.5, 1.5) * 4), (int)Math.Min(4, s.OddShare * 5));
+		_cells.AddOrUpdate(key, s, (_, old) => s.Cost < old.Cost ? s : old);
+	}
+
+	public IReadOnlyList<Scored> Cells => [.. _cells.Values.OrderBy(s => s.Cost)];
+
+	/// <summary>The best at each operator count that beats every patch with fewer: error against complexity.</summary>
+	public IReadOnlyList<Scored> Front()
+	{
+		var best = _cells.Values.GroupBy(s => s.Genome.Ops.Length).Select(g => g.MinBy(s => s.Cost)!).OrderBy(s => s.Genome.Ops.Length).ToList();
+		var front = new List<Scored>();
+		foreach (var s in best)
+			if (front.Count == 0 || s.Cost < front[^1].Cost)
+				front.Add(s);
+		return front;
+	}
+}
+
+/// <summary>
+/// The search over structures: each round, every candidate's numbers are fitted by CMA-ES in stages (all of them
+/// briefly, the best third longer, the best of those fully: successive halving), then the survivors (the best of each
+/// shape first, so a new structure isn't lost to a well-tuned old one) breed the next round's candidates by mutation,
+/// each starting from its parent's numbers.
+/// </summary>
+public sealed class Search(Judge judge, Prior? prior, int seed, bool openStructure, TextWriter log)
+{
+	public Palette Palette { get; } = new();
+	public int[] Stages { get; init; } = [120, 500, 1600];
+	public int Survivors { get; init; } = 16;
+	public int PoolSize { get; init; } = 72;
+
+	private long _evals;
+
+	private Candidate Fit(Candidate c, int budget, int stream)
+	{
+		var rng = new Random(HashCode.Combine(seed, c.Genome.Key, budget, stream));
+		double Cost(double[] u)
+		{
+			Interlocked.Increment(ref _evals);
+			var (cost, bright, odd) = judge.Score(c.Genome, u);
+			Palette.Offer(new Scored(c.Genome, u, cost, bright, odd));
+			return cost;
+		}
+		var sigma = budget <= Stages[0] ? 0.3 : budget <= Stages[1] ? 0.15 : 0.08;
+		var (best, cost) = Cmaes.Minimize(Cost, c.Unit, sigma, budget, rng);
+		return cost < c.Cost ? new Candidate(c.Genome, best, cost) : c;
+	}
+
+	public Candidate Run(IEnumerable<Candidate> start, int rounds)
+	{
+		var rng = new Random(seed);
+		var pool = start.ToList();
+		var clock = System.Diagnostics.Stopwatch.StartNew();
+		List<Candidate> survivors = [];
+		for (var round = 0; round < rounds; round++)
+		{
+			var current = pool;
+			for (var stage = 0; stage < Stages.Length; stage++)
+			{
+				var budget = Stages[stage];
+				var fitted = new Candidate[current.Count];
+				Parallel.For(0, current.Count, i => fitted[i] = Fit(current[i], budget, stage));
+				var keep = stage == Stages.Length - 1 ? fitted.Length : Math.Max(Survivors, fitted.Length / 3);
+				current = Diverse(fitted, keep);
+			}
+			survivors = Diverse([.. current, .. survivors], Survivors);
+			var best = survivors[0];
+			log.WriteLine($"round {round + 1}: best {best.Cost:0.000} {best.Genome}  ({Interlocked.Read(ref _evals)} scored, {clock.Elapsed.TotalSeconds:0}s)");
+			if (round == rounds - 1)
+				break;
+			// Breed: children of the survivors, the better ones more often
+			var next = new List<Candidate>();
+			var seen = new HashSet<string>(survivors.Select(s => s.Genome.Key));
+			for (var attempt = 0; next.Count < PoolSize - survivors.Count && attempt < PoolSize * 20; attempt++)
+			{
+				var parent = survivors[(int)(Math.Pow(rng.NextDouble(), 2) * survivors.Count)];
+				var child = Mutations.Mutate(parent.Genome, rng, prior, openStructure);
+				if (child is null || !seen.Add(child.Key))
+					continue;
+				next.Add(new Candidate(child, Mutations.Inherit(parent, child), double.PositiveInfinity));
+			}
+			pool = [.. survivors, .. next];
+		}
+		return survivors[0];
+	}
+
+	// The best of each shape first, then the best of the rest, to the count
+	private static List<Candidate> Diverse(IEnumerable<Candidate> all, int count)
+	{
+		var unique = all.GroupBy(c => c.Genome.Key).Select(g => g.MinBy(c => c.Cost)!).OrderBy(c => c.Cost).ToList();
+		var leaders = unique.GroupBy(c => c.Genome.Shape).Select(g => g.First()).Take(count / 2).ToList();
+		var rest = unique.Except(leaders).Take(count - leaders.Count);
+		return [.. leaders.Concat(rest).OrderBy(c => c.Cost)];
+	}
+}

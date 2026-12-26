@@ -34,3 +34,5 @@ jobs:
         run: dotnet build BinaryVibrance.Lunelle.slnx -c Release
       - name: Test
         run: dotnet test --project BinaryVibrance.Lunelle.Tests/BinaryVibrance.Lunelle.Tests.csproj -c Release --no-build
+      - name: Test the analysis tools
+        run: dotnet test --project tools/analysis/tests/Analysis.Tests.csproj -c Release --no-build
