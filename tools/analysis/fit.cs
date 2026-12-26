@@ -16,6 +16,8 @@
 //       A drum: [--template kick|tom|snare|snare-thud|timpani] [--modes 117,174,...] [--gens n] [--pop n] [--seed n] writes
 //       <piece>.patch.json, .fit.json, .wav and its score vs-<piece>.*. Without a template, the one its name says, or
 //       the best of them all.
+//   judge <reference> <patch.json> ... [--stage snes]
+//       Scores patches as a fit of the voice would, without fitting it.
 //   score <reference> <candidate.wav | patch.json> <outPrefix>
 //       Scores a candidate drum: outPrefix.json (with the picture's data), .console.wav and .clean.wav.
 //   rescore <analysisDir> <set>
@@ -56,6 +58,9 @@ string? Option(string name)
 }
 
 bool Flag(string name) => rest.Remove(name);
+bool Stage() => Option("--stage") is { } s && (s == "snes" ? true : throw new ArgumentException($"--stage is snes, not {s}"));
+static string Line(Heard h, VoiceFitOptions options) =>
+	$"{h.Label,-14} weighed {VoiceFit.Weighed(h, options):0.000}  Lunelle {h.FullCost:0.000}  envelope {h.EnvelopeErrorDb:0.0} dB  bright {h.BrightnessOff:+0.00;-0.00}  noise +{h.Noise.Over:0} dB  loud {h.LoudnessOffDb:0} dB";
 double[]? Numbers(string? list) => list?.Split(',').Select(double.Parse).ToArray();
 void WriteJson(string path, JsonNode node) => File.WriteAllText(path, node.ToJsonString(indented));
 
@@ -72,16 +77,14 @@ try
 				var modes = Numbers(Option("--modes"));
 				var gens = int.Parse(Option("--gens") ?? "40");
 				var pop = int.Parse(Option("--pop") ?? "8");
-				var stage = Option("--stage");
-				if (stage is not (null or "snes"))
-					throw new ArgumentException($"--stage is snes, not {stage}");
+				var stage = Stage();
 				var sampleRate = Numbers(Option("--sample-rate"))?.Single();
 				var options = new VoiceFitOptions
 				{
 					Seed = seed,
 					Rounds = int.Parse(Option("--rounds") ?? "6"),
 					Open = Flag("--open"),
-					SnesStage = stage is not null,
+					SnesStage = stage,
 					HarmonicOnly = Flag("--harmonic-only"),
 					Prior = Option("--prior") is { } p ? Prior.Load(p) : null,
 				};
@@ -103,9 +106,21 @@ try
 				Console.WriteLine(target.Describe());
 				var result = VoiceFit.Run(target, options, Console.Out);
 				foreach (var h in result.Finalists)
-					Console.WriteLine($"  {(h == result.Chosen ? "*" : " ")} {h.Label,-14} weighed {VoiceFit.Weighed(h, options):0.000}  Lunelle {h.FullCost:0.000}  envelope {h.EnvelopeErrorDb:0.0} dB  bright {h.BrightnessOff:+0.00;-0.00}  {h.Structure}");
+					Console.WriteLine($"  {(h == result.Chosen ? "*" : " ")} {Line(h, options)}  {h.Structure}");
 				VoiceFit.Write(outDir, target, result, options);
 				Console.WriteLine($"{result.Summary} {Path.GetFullPath(Path.Combine(outDir, "index.html"))}");
+				return 0;
+			}
+		case "judge" when rest.Count >= 3:
+			{
+				var options = new VoiceFitOptions { SnesStage = Stage() };
+				var target = Sources.Open(rest[1], "pitched", null, options.SnesStage).Pitched!;
+				foreach (var path in rest.Skip(2))
+				{
+					var patch = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+					var half = patch["operators"]!.AsArray().Any(o => ((double?)o!["ratio"] ?? 1) % 1 != 0);
+					Console.WriteLine($"{Line(Listen.Hear(Path.GetFileName(path), patch, "", double.NaN, half ? 2 : 1, target, options.SnesStage), options)}");
+				}
 				return 0;
 			}
 		case "score" when rest.Count == 4:
@@ -174,6 +189,7 @@ catch (Exception e) when (e is ArgumentException or InvalidDataException or IOEx
 
 Console.Error.WriteLine("""
 	fit sound <file.wav | file.sf2#name | target.json | refsDir/piece> <outDir> [--kind auto|pitched|drum] [options]
+	fit judge <reference> <patch.json> ...
 	fit score <reference> <candidate.wav | patch.json> <outPrefix>
 	fit rescore <analysisDir> <set>
 	fit page <analysisDir> <set[=label]> ...

@@ -31,6 +31,12 @@ as one harmonic wave. **The operators win** unless every patch of them is furthe
 so the wave is a fallback. Of operator patches that sound alike, the one with fewer is chosen. It writes
 `chosen.patch.json`, every finalist in `patches/`, and `index.html`, where they're heard beside the reference.
 
+A target of more than one pitch is fitted with levels that follow the keyboard: one `keyLevel` for all the modulators, and
+one for the heard operators above the lowest. What a patch leaves between its harmonics, more than the reference has there
+(breath and bow count for the reference), is charged for: 6 dB costs 1. So is a patch that's much louder at one end of
+the keyboard than the other: more than 3 dB from its own mean. The page and the log also say how far a note's
+loudness is from the reference's, which isn't in the cost, since recordings are often levelled.
+
 | Option | |
 |---|---|
 | `--notes 48,60,72` | The MIDI notes to fit a sample at. By default its root and the octaves either side, or its instrument's zones. |
@@ -59,6 +65,7 @@ for a struck body's measured partials. Without one, it's the template its name s
 
 | Command | What it does |
 |---|---|
+| `judge <reference> <patch.json> ...` | Scores patches as a voice's fit would, without fitting: to compare fits made at different times. |
 | `score <reference> <candidate.wav \| patch.json> <outPrefix>` | Scores a candidate drum: `outPrefix.json`, `.console.wav`, `.clean.wav`. |
 | `rescore <analysisDir> <set>` | Scores a set (`drum-scores/<set>`) again, with the current measures. |
 | `page <analysisDir> <set[=label]> ...` | The drums' listening page, `drum-refs/listen.html`: each reference beside each set. |

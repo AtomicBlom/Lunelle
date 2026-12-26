@@ -50,6 +50,14 @@ audio through a chip, so sustained fits score the steady tone this way and rende
 and the finalists. It needs Lunelle's operator maths reachable on its own (a sine's phase modulation, feedback, saw and
 pulse), or a copy of it checked against Lunelle by a test.
 
+The envelopes are held at what Lunelle leaves of them over the stretch a note's tone is read from, so a struck patch's
+modulators count as far fallen as they are by then.
+
+One period has nothing between its harmonics, so the path expects noise instead of hearing it (`lib/Fit/Noise.cs` measures
+it in the finalists): the share of samples where an operator's phase moves over half a turn, which come out as aliases,
+and how far the last period is from the one before, which feedback too deep to settle makes. Over 260 random patches
+this follows what Lunelle plays (a correlation of 0.92), and it erred towards caution.
+
 ## 2. Genomes: a patch's structure as data
 
 A `Template` today is code that turns numbers into a patch. A **genome** is the structure as data, and works out its
@@ -60,6 +68,9 @@ own numbers:
 - **Edges**: one operator acting on a later one, as phase modulation (today's `modulatedBy`), or the other kinds §5
   adds. Only earlier to later, which is Lunelle's rule: every genome is a valid patch, and rewiring can't make a loop.
 - **Heard operators**, the filter, a pitch drop, vibrato.
+- **The keyboard**: where the target has more than one pitch, how many decibels an octave the modulators' levels change,
+  and the upper heard operators' (Lunelle's `keyLevel`). Two numbers, whatever the operators, searched with the levels at
+  the target's middle note. Real instruments are mostly purer the higher they play.
 - **Locks**: genes the search may not change. A drum template is a genome with its structure locked, so every template
   today becomes one, and must still fit to the same score.
 
