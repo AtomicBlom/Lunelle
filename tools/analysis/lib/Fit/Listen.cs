@@ -19,6 +19,9 @@ public sealed record Heard(string Label, string Structure, double FastCost, Json
 	/// recordings are often levelled.</summary>
 	public double LoudnessOffDb { get; init; }
 
+	/// <summary>Each note's own cost.</summary>
+	public double[] Costs { get; init; } = [];
+
 	/// <summary>The rate of <see cref="Audio"/>.</summary>
 	public int Rate { get; init; } = Listen.Rate;
 
@@ -84,7 +87,7 @@ public static class Listen
 	}
 
 	public static Heard Hear(string label, Scored s, Target target, bool snesStage = false) =>
-		Hear(label, s.Genome.ToPatch(s.Unit, $"{target.About}: {s.Genome}{s.Genome.KeysText(s.Unit)}", target.HeardEnvelope, target.ModulatorEnvelope),
+		Hear(label, target.Motion.Onto(s.Genome.ToPatch(s.Unit, $"{target.About}: {s.Genome}{s.Genome.KeysText(s.Unit)}", target.HeardEnvelope, target.ModulatorEnvelope)),
 			s.Genome + s.Genome.KeysText(s.Unit), s.Cost, s.Genome.HasHalf ? 2 : 1, target, snesStage);
 
 	/// <summary>Any patch, judged as a genome's is: <paramref name="step"/> 2 where it repeats every two of the note's periods.
@@ -94,7 +97,8 @@ public static class Listen
 		var audio = new double[target.Notes.Length][];
 		var clean = snesStage ? new double[target.Notes.Length][] : null;
 		var rate = snesStage ? SnesStage.Rate : Rate;
-		double cost = 0, env = 0, bright = 0;
+		double env = 0, bright = 0;
+		var costs = new double[target.Notes.Length];
 		(double Db, double Over) noise = (Fit.Noise.Floor, 0);
 		var loud = new double[target.Notes.Length];
 		var own = new double[target.Notes.Length];
@@ -110,7 +114,7 @@ public static class Listen
 			{
 				clean[n] = audio[n];
 				staged = new StagedNote(note);
-				cost += staged.Overshoot(ToneOf(clean[n], Rate));
+				costs[n] += staged.Overshoot(ToneOf(clean[n], Rate));
 				var slower = staged.Slower;
 				var given = slower == 1 ? clean[n]
 					: Render(Slowed(patch, slower), note.Midi - 12 * Math.Log2(slower), target.HoldSeconds * slower, slower);
@@ -132,10 +136,10 @@ public static class Listen
 				counted++;
 			}
 			var off = Ear.Centre(tone) - centre;
-			cost += (counted > 0 ? Math.Sqrt(sq / counted) : 0) / 6 + 2 * Math.Abs(off);
+			costs[n] += (counted > 0 ? Math.Sqrt(sq / counted) : 0) / 6 + 2 * Math.Abs(off);
 			bright += off;
 			var db = Fit.Noise.Between(audio[n], rate, f0 / step, rate / 10);
-			cost += Fit.Noise.Charge(db, note.NoiseDb);
+			costs[n] += Fit.Noise.Charge(db, note.NoiseDb);
 			noise = (Math.Max(noise.Db, db), Math.Max(noise.Over, 6 * Fit.Noise.Charge(db, note.NoiseDb)));
 			own[n] = Level(audio[n], rate);
 			loud[n] = own[n] - Level(note.Audio, note.Rate);
@@ -152,7 +156,7 @@ public static class Listen
 			env += m > 0 ? Math.Sqrt(e / m) : 0;
 		}
 		var n0 = target.Notes.Length;
-		return new Heard(label, structure, fastCost, patch, audio, cost / n0 + (patch["operators"]!.AsArray().Any(o => o!["keyLevel"] is not null) ? Evenness.Charge(own) : 0), env / n0, bright / n0, middleBands) { Rate = rate, Clean = clean, Noise = noise, LoudnessOffDb = loud.Max(l => Math.Abs(l - loud.Average())) };
+		return new Heard(label, structure, fastCost, patch, audio, OverNotes.Cost(costs) + (patch["operators"]!.AsArray().Any(o => o!["keyLevel"] is not null) ? Evenness.Charge(own) : 0), env / n0, bright / n0, middleBands) { Rate = rate, Clean = clean, Noise = noise, Costs = costs, LoudnessOffDb = loud.Max(l => Math.Abs(l - loud.Average())) };
 	}
 
 	// A note's level over the stretch its tone is read from
@@ -175,6 +179,9 @@ public static class Listen
 				op["envelope"] = string.Join(' ', words);
 			}
 		}
+		foreach (var waver in new[] { "vibrato", "tremolo" })
+			if (slow[waver] is JsonObject w)
+				w["rate"] = (double)w["rate"]! / times;
 		return slow;
 	}
 
@@ -223,7 +230,7 @@ public static class Listen
 		sb.Append("<!DOCTYPE html><meta charset='utf-8'><title>Fit: ").Append(WebUtility.HtmlEncode(target.Name)).Append("</title>");
 		sb.Append("<style>body{font:14px system-ui;margin:24px;background:#fafafa}table{border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #ddd;vertical-align:middle;text-align:left}audio{width:150px;height:28px}code{font-size:12px}.n{text-align:right}.chosen{background:#e6f5ec}</style>");
 		sb.Append("<h1>").Append(WebUtility.HtmlEncode(target.Name)).Append("</h1><p>").Append(WebUtility.HtmlEncode(summary)).Append("</p>");
-		sb.Append("<p>Envelope: <code>").Append(target.HeardEnvelope).Append("</code>. Cost: band error (6 dB = 1) plus brightness (half an ERB = 1), averaged over the notes, and noise between the harmonics over the reference's (6 dB = 1), with how unevenly loud a patch that follows the keyboard is (6 dB past 3 = 1); ")
+		sb.Append("<p>Envelope: <code>").Append(target.HeardEnvelope).Append("</code>").Append(target.Motion.Still ? "" : $", {target.Motion}").Append(". Cost: band error (6 dB = 1) plus brightness (half an ERB = 1), over the notes by their root mean square, which one bad note raises more than an average, and noise between the harmonics over the reference's (6 dB = 1), with how unevenly loud a patch that follows the keyboard is (6 dB past 3 = 1); ")
 			.Append("<b>fast</b> from the one-period path, <b>Lunelle</b> from rendering the patch, <b>weighed</b> with what the choice charges (a little for each operator, a lot for a harmonic wave, whose numbers can't be turned by ear). Envelope error is the level's RMS difference in dB over the first second. Noise is the most any note has over the reference; loud is the furthest any note's loudness is from the reference's, and isn't in the cost. ")
 			.Append("The graph is the middle note's ERB bands, reference grey, patch green.")
 			.Append(heard.Any(h => h.Clean is not null) ? " Each patch is judged as a SNES would play it, the upper player and the graph; the lower player is the patch itself, which is what's saved." : "").Append("</p>");
@@ -240,7 +247,7 @@ public static class Listen
 			sb.Append(CultureInfo.InvariantCulture, $"<tr{(h == chosen ? " class=chosen" : "")}><td><a href='patches/{h.Label}.patch.json'>{h.Label}</a>{(h == chosen ? " <b>chosen</b>" : h.Harmonic ? " (fallback)" : "")}</td><td><code>{WebUtility.HtmlEncode(h.Structure)}</code></td>");
 			sb.Append(CultureInfo.InvariantCulture, $"<td class=n>{(double.IsNaN(h.FastCost) ? "–" : h.FastCost.ToString("0.000", CultureInfo.InvariantCulture))}</td><td class=n>{h.FullCost:0.000}</td><td class=n>{(weighed is null ? "–" : weighed(h).ToString("0.000", CultureInfo.InvariantCulture))}</td><td class=n>{h.EnvelopeErrorDb:0.0}</td><td class=n>{h.BrightnessOff:+0.00;-0.00}</td><td class=n>{(h.Noise.Over > 0 ? $"+{h.Noise.Over:0}" : "")}</td><td class=n>{h.LoudnessOffDb:0}</td><td>{Bars(middle, h.Bands)}</td>");
 			for (var n = 0; n < h.Audio.Length; n++)
-				sb.Append($"<td><audio controls preload=none src='wav/{h.Label}-{n}.wav'></audio>{(h.Clean is null ? "" : $"<br><audio controls preload=none src='wav/{h.Label}-{n}-clean.wav'></audio>")}</td>");
+				sb.Append($"<td><audio controls preload=none src='wav/{h.Label}-{n}.wav'></audio>{(h.Clean is null ? "" : $"<br><audio controls preload=none src='wav/{h.Label}-{n}-clean.wav'></audio>")}<br><small>{(n < h.Costs.Length ? h.Costs[n].ToString("0.00", CultureInfo.InvariantCulture) : "")}</small></td>");
 			sb.Append("</tr>");
 		}
 		sb.Append("</table>");

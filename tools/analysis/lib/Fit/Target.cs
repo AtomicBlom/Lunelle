@@ -62,6 +62,11 @@ public sealed class Target
 	public double HoldSeconds { get; init; } = 0.6;
 	public string About { get; init; } = "";
 
+	/// <summary>The vibrato and tremolo its notes share, which every patch gets.</summary>
+	public Motion Motion => _motion ??= Motion.Of(Notes);
+
+	private Motion? _motion;
+
 	/// <summary>The sample's loop, where it has one: its harmonics can be read off it exactly.</summary>
 	public LoopWave? Loop { get; init; }
 
@@ -145,5 +150,5 @@ public sealed class Target
 	}
 
 	public string Describe() => string.Create(CultureInfo.InvariantCulture,
-		$"{Name}: notes {string.Join(", ", Notes.Select(n => n.Midi.ToString("0.0", CultureInfo.InvariantCulture)))}, envelope {HeardEnvelope}");
+		$"{Name}: notes {string.Join(", ", Notes.Select(n => n.Midi.ToString("0.0", CultureInfo.InvariantCulture)))}, envelope {HeardEnvelope}{(Motion.Still ? "" : $", {Motion}")}");
 }

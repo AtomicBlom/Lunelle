@@ -37,12 +37,18 @@ one for the heard operators above the lowest. What a patch leaves between its ha
 the keyboard than the other: more than 3 dB from its own mean. The page and the log also say how far a note's
 loudness is from the reference's, which isn't in the cost, since recordings are often levelled.
 
+**Vibrato and tremolo** are measured from the recordings, not searched, and every patch of the fit gets them: where at least
+half of the notes waver at one steady rate, at their middle depth. A player's slow drift doesn't count.
+
+The cost over several notes is their root mean square, so one bad note isn't hidden by the easy ones. The page has each
+note's own cost under its player.
+
 | Option | |
 |---|---|
 | `--notes 48,60,72` | The MIDI notes to fit a sample at. By default its root and the octaves either side, or its instrument's zones. |
 | `--open` | Lets the search leave the YM2612's eight algorithms and four operators. |
 | `--prior p.json` | Starts from a style: `fit prior p.json <patchDir> ...` learns one from a folder of patches. |
-| `--rounds n`, `--seed n` | How long the search runs (6), and its seed (1). |
+| `--rounds n`, `--searches n`, `--seed n` | How long a search runs (12), how many there are, each from its own start (3), and the seed (1). One search can settle on a middling structure. |
 | `--harmonic-only` | The wave alone, with no search. |
 | `--stage snes` | Judges every patch as a SNES would play it (below). Off by default. |
 | `--sample-rate hz` | For `--stage` with a plain recording: the rate the console played the sample at for that note. |

@@ -47,8 +47,8 @@ public sealed class Judge(Target target, bool snesStage = false)
 		var keys = g.KeyLevels(u);
 		if (!g.Ops.Where((o, i) => o.Heard && levels[i] > 0).Any())
 			return (100, 0, 0);
-		double cost = 0, bright = 0, odd = 0;
-		Span<double> loud = stackalloc double[target.Notes.Length];
+		double bright = 0, odd = 0;
+		Span<double> loud = stackalloc double[target.Notes.Length], costs = stackalloc double[target.Notes.Length];
 		for (var i = 0; i < target.Notes.Length; i++)
 		{
 			var note = target.Notes[i];
@@ -61,7 +61,7 @@ public sealed class Judge(Target target, bool snesStage = false)
 			loud[i] = 10 * Math.Log10(raw.Power.Sum() * raw.F0 * raw.F0);
 			if (_staged is not null)
 			{
-				cost += _staged[i].Overshoot(tone);
+				costs[i] += _staged[i].Overshoot(tone);
 				tone = _staged[i].Through(tone);
 				if (tone.Power.Skip(1).Sum() <= 1e-20)
 					return (100, 0, 0);
@@ -80,12 +80,12 @@ public sealed class Judge(Target target, bool snesStage = false)
 			}
 			var rms = counted > 0 ? Math.Sqrt(sq / counted) : 0;
 			var off = Ear.Centre(tone) - centre;
-			cost += rms / 6 + Math.Abs(off) * 2 + Noise.Charge(raw.NoiseDb, note.NoiseDb);
+			costs[i] += rms / 6 + Math.Abs(off) * 2 + Noise.Charge(raw.NoiseDb, note.NoiseDb);
 			bright += off;
 			odd += Ear.OddShare(tone);
 		}
 		var n = target.Notes.Length;
-		return (cost / n + (g.Pivot is null ? 0 : Evenness.Charge(loud)), bright / n, odd / n);
+		return (OverNotes.Cost(costs) + (g.Pivot is null ? 0 : Evenness.Charge(loud)), bright / n, odd / n);
 	}
 }
 
@@ -126,7 +126,8 @@ public sealed class Palette
 /// </summary>
 public sealed class Search(Judge judge, Prior? prior, int seed, bool openStructure, TextWriter log)
 {
-	public Palette Palette { get; } = new();
+	/// <summary>What every genome scored; searches after one another may share it.</summary>
+	public Palette Palette { get; init; } = new();
 	public int[] Stages { get; init; } = [120, 500, 1600];
 	public int Survivors { get; init; } = 16;
 	public int PoolSize { get; init; } = 72;

@@ -47,7 +47,7 @@ public class KeyboardTests
 	[Test]
 	public void A_tone_that_changes_with_pitch_is_fitted_by_levels_that_do()
 	{
-		var chosen = VoiceFit.Run(Over(48, 60, 72, 84), new VoiceFitOptions { Rounds = 2 }, TextWriter.Null).Chosen;
+		var chosen = VoiceFit.Run(Over(48, 60, 72, 84), new VoiceFitOptions { Rounds = 2, Searches = 1 }, TextWriter.Null).Chosen;
 		chosen.Harmonic.ShouldBeFalse();
 		chosen.FullCost.ShouldBeLessThan(0.6);
 		chosen.Patch["operators"]!.AsArray().ShouldContain(o => o!["keyLevel"] != null);
@@ -83,7 +83,7 @@ public class KeyboardTests
 	[Test]
 	public void One_pitch_says_nothing_of_the_keyboard()
 	{
-		var chosen = VoiceFit.Run(Over(60), new VoiceFitOptions { Rounds = 1 }, TextWriter.Null).Chosen;
+		var chosen = VoiceFit.Run(Over(60), new VoiceFitOptions { Rounds = 1, Searches = 1 }, TextWriter.Null).Chosen;
 		chosen.Patch["operators"]!.AsArray().ShouldAllBe(o => o!["keyLevel"] == null);
 	}
 
@@ -130,5 +130,14 @@ public class KeyboardTests
 		Heard Hear(System.Text.Json.Nodes.JsonObject patch) => Listen.Hear("", patch, "", double.NaN, 1, target, snesStage: true);
 		Hear(Fm.ToPatch(keyed, "", "gate", "gate")).FullCost
 			.ShouldBe(Hear(plain.ToPatch([Genome.LevelToUnit(there[0]), 1], "", "gate", "gate")).FullCost, 0.02);
+	}
+
+	[Test]
+	public void Another_search_only_adds_to_what_the_first_found()
+	{
+		var target = Over(60);
+		double Best(int searches) => VoiceFit.Run(target, new VoiceFitOptions { Rounds = 1, Searches = searches }, TextWriter.Null)
+			.Finalists.Where(h => !h.Harmonic).Min(h => h.FastCost);
+		Best(2).ShouldBeLessThanOrEqualTo(Best(1));
 	}
 }
