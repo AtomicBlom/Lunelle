@@ -128,7 +128,7 @@ public class FitTests
 		// A pure tone: the YM2612's structures reach it, so the wave, which holds it exactly, is still not chosen
 		var zone = new SampleZone("tone", Wave(64, 4, harmonics: 1), Rate, Pitch.Midi(Rate / 64.0), 64, 256);
 		var target = Sources.FromZones("tone", [zone], "adsr 0.002 0 1 0.02", [71]);
-		var options = new VoiceFitOptions { Rounds = 1 };
+		var options = new VoiceFitOptions { Rounds = 1, Searches = 1 };
 		var result = VoiceFit.Run(target, options, TextWriter.Null);
 		result.Finalists.ShouldContain(h => h.Harmonic);
 		result.Chosen.Harmonic.ShouldBeFalse();

@@ -29,6 +29,14 @@ side, not one winner.
 - **Masking**: a partial more than about 25 dB under a loud neighbour inside its band counts for little.
 - **Several notes**: a voice is scored at the notes it plays (an SPC's log or a VGM's stems give them), not at one: a
   patch fitted at C3 can be harsh at C5.
+  Their costs are taken together as a root mean square: the highest notes have few harmonics and nearly always fit, and an
+  average lets them hide a middle one that doesn't.
+- **Open structures** start half from the YM2612's algorithms and half wired at random. Neither start fits better than the
+  other on average; what matters is that a changed structure keeps its parent's numbers, and enough rounds.
+- **Several searches**: each breeds from one set of survivors and can settle early, so a fit runs three from starts of
+  their own, and chooses among what all of them found.
+- **Motion**: a vibrato's and a tremolo's rate and depth are read off the recordings (`lib/Fit/Motion.cs`) and given to
+  the patch. Without them a held note is dead still, which no player is.
 
 A **judge** is a weighted set of these, chosen by what the target is:
 

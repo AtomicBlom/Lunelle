@@ -133,6 +133,25 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 		return new Genome([.. Enumerable.Range(0, 4).Select(i => new OpGene(ratios[i], i == 0, heard[i]))], edges, true, $"alg{algorithm}");
 	}
 
+	/// <summary>A structure of no chip's: two to six operators wired and heard at random, most ratios low.</summary>
+	public static Genome Random(Random rng)
+	{
+		while (true)
+		{
+			var ops = new OpGene[rng.Next(2, 7)];
+			for (var i = 0; i < ops.Length; i++)
+				ops[i] = new OpGene(rng.Next(2) == 0 ? 1 : Ratios[rng.Next(1, 7)], rng.Next(4) == 0, i == ops.Length - 1 || rng.Next(5) < 2);
+			var edges = new List<(int, int)>();
+			for (var to = 1; to < ops.Length; to++)
+				for (var from = 0; from < to; from++)
+					if (rng.NextDouble() < 1.2 / ops.Length)
+						edges.Add((from, to));
+			var g = new Genome(ops, [.. edges]);
+			if (g.Valid)
+				return g;
+		}
+	}
+
 	/// <summary>
 	/// A Lunelle patch of this genome with its numbers. Heard operators take <paramref name="heardEnvelope"/> (the
 	/// target's, where it's known), modulators <paramref name="modulatorEnvelope"/>, so the tone holds as the note fades
@@ -242,7 +261,10 @@ public static class Mutations
 	{
 		if (g.Ops.Length >= Genome.MaxOps)
 			return null;
-		// A new modulator, put before an operator it modulates, the edges after it renumbered
+		// One time in three a new heard operator, alone
+		if (rng.Next(3) == 0)
+			return g with { Ops = [.. g.Ops, new OpGene(prior?.SampleRatio(rng, true) ?? Genome.Ratios[rng.Next(Genome.Ratios.Length)], false, true)] };
+		// Or a new modulator, put before an operator it modulates, the edges after it renumbered
 		var target = rng.Next(g.Ops.Length);
 		var at = rng.Next(target + 1);
 		var ratio = prior?.SampleRatio(rng, false) ?? Genome.Ratios[rng.Next(Genome.Ratios.Length)];
@@ -291,7 +313,10 @@ public static class Mutations
 		return g with { Edges = edges };
 	}
 
-	/// <summary>A child's starting numbers: its parent's for every operator it kept, the middle for new ones.</summary>
+	/// <summary>Where a new operator's level starts: −34 dB, an index of half a radian.</summary>
+	public const double NewLevel = 0.3;
+
+	/// <summary>A child's starting numbers: its parent's for every operator it kept, and new ones quiet.</summary>
 	public static double[] Inherit(Candidate parent, Genome child)
 	{
 		var u = new double[child.Dims];
@@ -300,14 +325,16 @@ public static class Mutations
 		for (var i = 0; i < parent.Genome.Ops.Length; i++)
 			if (parent.Genome.Ops[i].Feedback)
 				pf[i] = parent.Unit[at++];
-		// Operators line up by position when the count is the same; otherwise the new one starts in the middle
+		// Operators line up by position when the count is the same. One was put in or taken out otherwise, and the ones kept are
+		// the parent's own objects: each takes its own numbers along. A new one starts quiet, so the child starts as its parent
 		var same = parent.Genome.Ops.Length == child.Ops.Length;
 		var fAt = child.Ops.Length;
 		for (var i = 0; i < child.Ops.Length; i++)
 		{
-			u[i] = same ? pl[i] : i < pl.Length ? pl[i] : 0.6;
+			var from = same ? i : Array.FindIndex(parent.Genome.Ops, o => ReferenceEquals(o, child.Ops[i]));
+			u[i] = from < 0 ? NewLevel : pl[from];
 			if (child.Ops[i].Feedback)
-				u[fAt++] = same && pf.TryGetValue(i, out var f) ? f : 0.3;
+				u[fAt++] = pf.TryGetValue(from, out var f) ? f : 0.3;
 		}
 		if (child.Pivot is not null)
 			for (var i = 0; i < 2; i++)

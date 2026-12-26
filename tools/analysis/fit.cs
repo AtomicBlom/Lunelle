@@ -11,7 +11,7 @@
 // drum in a folder of references (refsDir/piece, beside its refs.json).
 //
 //   sound <reference> <outDir> [--kind auto|pitched|drum]
-//       Fits it. A voice: [--notes 48,60,72] [--open] [--prior p.json] [--rounds n] [--seed n] [--harmonic-only]
+//       Fits it. A voice: [--notes 48,60,72] [--open] [--prior p.json] [--rounds n] [--searches n] [--seed n] [--harmonic-only]
 //       [--harmonic-penalty x] [--stage snes [--sample-rate hz]] writes outDir/index.html (the listening page), chosen.patch.json, patches/ and wav/.
 //       A drum: [--template kick|tom|snare|snare-thud|timpani] [--modes 117,174,...] [--gens n] [--pop n] [--seed n] writes
 //       <piece>.patch.json, .fit.json, .wav and its score vs-<piece>.*. Without a template, the one its name says, or
@@ -60,7 +60,7 @@ string? Option(string name)
 bool Flag(string name) => rest.Remove(name);
 bool Stage() => Option("--stage") is { } s && (s == "snes" ? true : throw new ArgumentException($"--stage is snes, not {s}"));
 static string Line(Heard h, VoiceFitOptions options) =>
-	$"{h.Label,-14} weighed {VoiceFit.Weighed(h, options):0.000}  Lunelle {h.FullCost:0.000}  envelope {h.EnvelopeErrorDb:0.0} dB  bright {h.BrightnessOff:+0.00;-0.00}  noise +{h.Noise.Over:0} dB  loud {h.LoudnessOffDb:0} dB";
+	$"{h.Label,-14} weighed {VoiceFit.Weighed(h, options):0.000}  Lunelle {h.FullCost:0.000}  envelope {h.EnvelopeErrorDb:0.0} dB  bright {h.BrightnessOff:+0.00;-0.00}  noise +{h.Noise.Over:0} dB  loud {h.LoudnessOffDb:0} dB  worst note {h.Costs.Max():0.0}";
 double[]? Numbers(string? list) => list?.Split(',').Select(double.Parse).ToArray();
 void WriteJson(string path, JsonNode node) => File.WriteAllText(path, node.ToJsonString(indented));
 
@@ -82,7 +82,8 @@ try
 				var options = new VoiceFitOptions
 				{
 					Seed = seed,
-					Rounds = int.Parse(Option("--rounds") ?? "6"),
+					Rounds = int.Parse(Option("--rounds") ?? "12"),
+					Searches = int.Parse(Option("--searches") ?? "3"),
 					Open = Flag("--open"),
 					SnesStage = stage,
 					HarmonicOnly = Flag("--harmonic-only"),

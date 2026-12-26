@@ -8,8 +8,11 @@ namespace Analysis.Fit;
 /// from, and what the choice between the results charges.</summary>
 public sealed record VoiceFitOptions
 {
-	public int Rounds { get; init; } = 6;
+	public int Rounds { get; init; } = 12;
 	public int Seed { get; init; } = 1;
+
+	/// <summary>How many times to search, each from a start of its own: one search can settle on a middling structure.</summary>
+	public int Searches { get; init; } = 3;
 	public bool Open { get; init; }
 
 	/// <summary>Patches are judged as a SNES would play them (<see cref="Fit.SnesStage"/>), for a reference that one did. Off, they're judged as they are.</summary>
@@ -67,7 +70,7 @@ public static class VoiceFit
 			.OrderBy(h => Weighed(h, options)).ToList();
 		var chosen = Choose(finalists, options);
 		var how = options.HarmonicOnly ? "one harmonic wave"
-			: string.Create(CultureInfo.InvariantCulture, $"{(options.Open ? "structure open" : "the YM2612's structures")}, {options.Rounds} rounds, seed {options.Seed}{(options.Prior is null ? "" : ", with a prior")}");
+			: string.Create(CultureInfo.InvariantCulture, $"{(options.Open ? "structure open" : "the YM2612's structures")}, {options.Searches} searches of {options.Rounds} rounds, seed {options.Seed}{(options.Prior is null ? "" : ", with a prior")}");
 		if (options.SnesStage)
 			how += ", heard through the SNES stage";
 		return new(finalists, chosen, string.Create(CultureInfo.InvariantCulture,
@@ -83,16 +86,39 @@ public static class VoiceFit
 
 	private static List<Heard> Operators(Target target, VoiceFitOptions options, TextWriter log)
 	{
+		var palette = new Palette();
+		var judge = new Judge(target, options.SnesStage);
+		var best = double.PositiveInfinity;
+		for (var k = 0; k < Math.Max(1, options.Searches); k++)
+			best = Math.Min(best, SearchOnce(target, options, judge, palette, options.Seed + 1000 * k, log).Cost);
+
+		// The finalists: the front (error against operator count), then the palette's best cells not already in it
+		var front = palette.Front();
+		var finalists = front.Select(s => (Label: $"front-{s.Genome.Ops.Length}op", Scored: s)).ToList();
+		// Cells differ already (operators, brightness, hollowness): the best ten within about 4 dB of the best
+		var others = palette.Cells.Where(s => !front.Contains(s) && s.Cost < best + 0.6).Take(10);
+		finalists.AddRange(others.Select((s, i) => ($"palette-{i + 1}", s)));
+		return [.. finalists.AsParallel().Select(f => Listen.Hear(f.Label, f.Scored, target, options.SnesStage))];
+	}
+
+	private static Candidate SearchOnce(Target target, VoiceFitOptions options, Judge judge, Palette palette, int seed, TextWriter log)
+	{
 		var (prior, open) = (options.Prior, options.Open);
-		// The start: each algorithm with ratios drawn from the prior (or 1s and small multiples), and the prior's voices
+		// The start: the YM2612's algorithms with ratios drawn from the prior (or 1s and small multiples), and the prior's voices
 		// A target of more than one pitch: the patch may follow the keyboard, its levels searched at the middle note
 		double? pivot = target.Notes.Select(n => Math.Round(n.Midi)).Distinct().Count() > 1 ? target.Notes[target.Notes.Length / 2].Midi : null;
 		Candidate Start(Genome g, double[] unit) =>
 			new(g with { Pivot = pivot }, pivot is null ? unit : [.. unit, Genome.KeyLevelNone, Genome.KeyLevelNone], double.PositiveInfinity);
-		var rng = new Random(options.Seed);
+		var rng = new Random(seed);
 		var start = new List<Candidate>();
+		// With the structure open, half start wired at random, so what's found needn't be near a chip's voice
+		for (var k = 0; open && k < 24; k++)
+		{
+			var g = Genome.Random(rng);
+			start.Add(Start(g, [.. Enumerable.Repeat(0.6, g.Dims)]));
+		}
 		for (var alg = 0; alg < 8; alg++)
-			for (var k = 0; k < 6; k++)
+			for (var k = 0; k < (open ? 3 : 6); k++)
 			{
 				var g = Genome.Algorithm(alg, [.. Enumerable.Range(0, 4).Select(i =>
 					prior?.SampleRatio(rng, Genome.Algorithm(alg, [1, 1, 1, 1]).Ops[i].Heard) ?? (k == 0 ? 1 : Genome.Ratios[rng.Next(1, 6)]))]);
@@ -107,15 +133,6 @@ public static class VoiceFit
 		start = [.. start.GroupBy(c => c.Genome.Key).Select(g => g.First())];
 		log.WriteLine($"{start.Count} genomes to start from, {(open ? "structure open" : "the YM2612's structures")}{(prior is null ? "" : ", with the prior")}");
 
-		var search = new Search(new Judge(target, options.SnesStage), prior, options.Seed, open, log);
-		var best = search.Run(start, options.Rounds);
-
-		// The finalists: the front (error against operator count), then the palette's best cells not already in it
-		var front = search.Palette.Front();
-		var finalists = front.Select(s => (Label: $"front-{s.Genome.Ops.Length}op", Scored: s)).ToList();
-		// Cells differ already (operators, brightness, hollowness): the best ten within about 4 dB of the best
-		var others = search.Palette.Cells.Where(s => !front.Contains(s) && s.Cost < best.Cost + 0.6).Take(10);
-		finalists.AddRange(others.Select((s, i) => ($"palette-{i + 1}", s)));
-		return [.. finalists.AsParallel().Select(f => Listen.Hear(f.Label, f.Scored, target, options.SnesStage))];
+		return new Search(judge, prior, seed, open, log) { Palette = palette }.Run(start, options.Rounds);
 	}
 }

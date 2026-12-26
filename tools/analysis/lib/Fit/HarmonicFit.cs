@@ -91,13 +91,13 @@ public static class HarmonicFit
 		};
 		if (phases is not null)
 			op["harmonicPhases"] = new JsonArray([.. phases.Take(n).Select(p => (JsonNode)Math.Round(p, 4))]);
-		return new JsonObject
+		return target.Motion.Onto(new JsonObject
 		{
 			["format"] = "lunelle-patch/2",
 			["about"] = about,
 			["operators"] = new JsonArray(op),
 			["out"] = new JsonArray(new JsonObject { ["op"] = "wave" }),
-		};
+		});
 	}
 
 	/// <summary>The candidates, heard through Lunelle: the loop's wave and the notes' at full length, then the notes' cut
