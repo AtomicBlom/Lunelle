@@ -34,6 +34,9 @@ public static class Evenness
 /// </summary>
 public sealed class Judge(Target target, bool snesStage = false)
 {
+	// What the envelopes leave of a level by the time the tone is read: a struck patch's modulators have fallen by then too
+	private readonly double _heard = Listen.LevelLeft(target.HeardEnvelope, target.HoldSeconds), _bent = Listen.LevelLeft(target.ModulatorEnvelope, target.HoldSeconds);
+
 	private readonly StagedNote[]? _staged = snesStage ? [.. target.Notes.Select(n => new StagedNote(n))] : null;
 
 	public Target Target => target;
@@ -50,7 +53,8 @@ public sealed class Judge(Target target, bool snesStage = false)
 		{
 			var note = target.Notes[i];
 			// Exactly the reference's harmonics, placed at its pitch: the period is snapped, the comparison is not
-			var raw = FastPath.Tone(g, g.LevelsAt(note.Midi, levels, keys), fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
+			double[] now = [.. g.LevelsAt(note.Midi, levels, keys).Select((l, o) => l * (g.Ops[o].Heard ? _heard : _bent))];
+			var raw = FastPath.Tone(g, now, fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
 			var tone = raw with { F0 = note.Tone.F0 / raw.Step };
 			if (tone.Power.Skip(1).Sum() <= 1e-20)
 				return (100, 0, 0);

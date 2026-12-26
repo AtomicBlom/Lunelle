@@ -49,6 +49,22 @@ public static class Listen
 		return [.. session.Left().Select(v => (double)v)];
 	}
 
+	/// <summary>The share of an operator's level its envelope leaves over the stretch a note's tone is read from, as Lunelle plays it.</summary>
+	public static double LevelLeft(string envelope, double hold)
+	{
+		double Power(string under)
+		{
+			var x = Render(new JsonObject
+			{
+				["format"] = "lunelle-patch/2",
+				["operators"] = new JsonArray(new JsonObject { ["name"] = "tone", ["kind"] = "sine", ["envelope"] = under, ["level"] = 1 }),
+				["out"] = new JsonArray(new JsonObject { ["op"] = "tone" }),
+			}, 69, hold, 0.5);
+			return Harmonics.FromAudio(x, Rate, 440, Rate / 10, 1, 1000).Power[1];
+		}
+		return Math.Sqrt(Power(envelope) / Power("gate"));
+	}
+
 	/// <summary>The level in dB over frames of 10 ms or two periods, whichever is longer (a low note's level ripples
 	/// within its period), relative to its peak, floored at −60.</summary>
 	public static double[] Envelope(double[] x, int rate, double seconds, double f0)

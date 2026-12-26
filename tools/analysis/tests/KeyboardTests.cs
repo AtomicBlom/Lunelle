@@ -68,6 +68,19 @@ public class KeyboardTests
 	}
 
 	[Test]
+	public void A_struck_patch_is_searched_with_its_modulators_as_far_fallen_as_Lunelle_plays_them()
+	{
+		Listen.LevelLeft("adsr 0.002 0 1 0.02", 0.6).ShouldBe(1, 0.01);
+		Listen.LevelLeft("adsr 0.002 1 0 0.1", 0.6).ShouldBeInRange(0.02, 0.7);
+		var struck = Over(48, 60, 72);
+		struck = new Target { Name = "struck", Notes = struck.Notes, MaxHz = 15000, HeardEnvelope = "adsr 0.002 1.5 0 0.1", ModulatorEnvelope = "adsr 0.002 1.5 0 0.1" };
+		var g = Fm with { Pivot = 60 };
+		double[] u = [0.55, 1, 0.5, Genome.KeyLevelNone];
+		var cost = new Analysis.Fit.Judge(struck).Score(g, u).Cost;
+		Listen.Hear("", new Scored(g, u, cost, 0, 0), struck).FullCost.ShouldBe(cost, 0.25);
+	}
+
+	[Test]
 	public void One_pitch_says_nothing_of_the_keyboard()
 	{
 		var chosen = VoiceFit.Run(Over(60), new VoiceFitOptions { Rounds = 1 }, TextWriter.Null).Chosen;

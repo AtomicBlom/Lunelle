@@ -50,6 +50,9 @@ audio through a chip, so sustained fits score the steady tone this way and rende
 and the finalists. It needs Lunelle's operator maths reachable on its own (a sine's phase modulation, feedback, saw and
 pulse), or a copy of it checked against Lunelle by a test.
 
+The envelopes are held at what Lunelle leaves of them over the stretch a note's tone is read from, so a struck patch's
+modulators count as far fallen as they are by then.
+
 One period has nothing between its harmonics, so the path expects noise instead of hearing it (`lib/Fit/Noise.cs` measures
 it in the finalists): the share of samples where an operator's phase moves over half a turn, which come out as aliases,
 and how far the last period is from the one before, which feedback too deep to settle makes. Over 260 random patches
