@@ -74,8 +74,10 @@ public sealed class Judge(Target target, bool snesStage = false)
 		for (var i = 0; i < target.Notes.Length; i++)
 		{
 			var note = target.Notes[i];
-			var filter = g.FilterFor(note.Midi, u);
+			var filter = g.FilterFor(note.Midi, u, note.Velocity);
 			var at = g.LevelsAt(note.Midi, levels, keys);
+			if (g.Dynamic)
+				at = [.. at.Select((l, o) => l * Dynamics.Level(g.Follows(o, u), note.Velocity))];
 			// Exactly the reference's harmonics, placed at its pitch: the period is snapped, the comparison is not
 			Harmonics Played(double[] now)
 			{
@@ -87,7 +89,7 @@ public sealed class Judge(Target target, bool snesStage = false)
 			var tone = raw with { F0 = note.Tone.F0 / raw.Step };
 			if (tone.Power.Skip(1).Sum() <= 1e-20)
 				return (100, 0, 0);
-			loud[i] = 10 * Math.Log10(raw.Power.Sum() * raw.F0 * raw.F0);
+			loud[i] = 10 * Math.Log10(raw.Power.Sum() * raw.F0 * raw.F0) + Dynamics.Db(note.Velocity);
 			if (_staged is not null)
 			{
 				costs[i] += _staged[i].Overshoot(tone);
@@ -103,7 +105,7 @@ public sealed class Judge(Target target, bool snesStage = false)
 			odd += Ear.OddShare(tone);
 		}
 		var n = target.Notes.Length;
-		return (OverNotes.Cost(costs) + (g.Pivot is null ? 0 : Evenness.Charge(loud)), bright / n, odd / n);
+		return (OverNotes.Cost(costs) + Dynamics.Charge(target, loud, g.Pivot is not null), bright / n, odd / n);
 	}
 }
 

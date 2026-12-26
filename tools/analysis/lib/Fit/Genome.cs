@@ -83,14 +83,24 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 
 	/// <summary>
 	/// The numbers searched, all in 0–1: each operator's level, then each feedback amount or pulse width, then what follows
-	/// the keyboard, then the filter's cutoff, resonance and (where there's a keyboard to follow) tracking, then the envelopes'.
+	/// the keyboard, then the filter's cutoff, resonance and (where there's a keyboard to follow) tracking, then the envelopes', then how far each
+	/// operator and the filter follow the velocity.
 	/// </summary>
-	public int Dims => TimeAt + (Time?.Dims(Ops.Length, Pivot is not null) ?? 0);
+	public int Dims => VelocityAt + (Dynamic ? Ops.Length + (Filter is null ? 0 : 1) : 0);
+
+	/// <summary>Whether how it follows the velocity is searched, for a target with notes soft and loud.</summary>
+	public bool Dynamic { get; init; }
+
+	/// <summary>Where those numbers start: last of all.</summary>
+	public int VelocityAt => TimeAt + (Time?.Dims(Ops.Length, Pivot is not null) ?? 0);
+
+	/// <summary>Where they start from: following it a little.</summary>
+	public const double VelocityStart = 0.25;
 
 	/// <summary>What of the envelopes is searched too, or null for the target's own on every operator.</summary>
 	public Timing? Time { get; init; }
 
-	/// <summary>Where the envelopes' numbers start: last of all.</summary>
+	/// <summary>Where the envelopes' numbers start.</summary>
 	public int TimeAt => FilterAt + FilterDims;
 
 	private int FilterDims => Filter is null ? 0 : Pivot is null ? 2 : 3;
@@ -121,6 +131,7 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 		if (Filter is not null)
 			(FilterOpen.AsSpan(1, FilterDims - 1)).CopyTo(u.AsSpan(FilterAt + 1));
 		StartTimes(u);
+		u.AsSpan(VelocityAt).Fill(VelocityStart);
 		return u;
 	}
 
@@ -134,7 +145,7 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 		else
 			(u[TimeAt], u[TimeAt + 1]) = (time.StartOf(true), time.StartOf(false));
 		if (time.Struck && Pivot is not null)
-			u[^1] = u[^2] = Timing.KeyDecayStart;
+			u[VelocityAt - 1] = u[VelocityAt - 2] = Timing.KeyDecayStart;
 	}
 
 	/// <summary>Numbers for this genome from those of the same one with less searched: what they lack starts where <see cref="Middle"/> has it.</summary>
@@ -160,13 +171,16 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 	private (double Hz, double Q, double Track) FilterNumbers(ReadOnlySpan<double> u) =>
 		(100 * Math.Pow(160, u[FilterAt]), 0.5 * Math.Pow(2, 4 * u[FilterAt + 1]), Pivot is null ? 0 : u[FilterAt + 2]);
 
-	/// <summary>The filter at a note, if it has one.</summary>
-	public FilterNow? FilterFor(double midi, ReadOnlySpan<double> u)
+	/// <summary>How far an operator follows the velocity, 0 to 1, or the filter: the number after the operators'.</summary>
+	public double Follows(int op, ReadOnlySpan<double> u) => Dynamic ? Math.Round(u[VelocityAt + op], 3) : 0;
+
+	/// <summary>The filter at a note and a velocity, if it has one.</summary>
+	public FilterNow? FilterFor(double midi, ReadOnlySpan<double> u, double velocity = 1)
 	{
 		if (Filter is not { } kind)
 			return null;
 		var (hz, q, track) = FilterNumbers(u);
-		return new(kind, hz * Math.Pow(2, track * (midi - (Pivot ?? midi)) / 12), q);
+		return new(kind, hz * Math.Pow(2, track * (midi - (Pivot ?? midi)) / 12 + 4 * Follows(Ops.Length, u) * (velocity - 1)), q);
 	}
 
 	/// <summary>Decibels an octave from 0–1: −18 to +6.</summary>
@@ -322,6 +336,8 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 				o["feedback"] = Math.Round(fb[i], 4);
 			if (keys[i] != 0)
 				o["keyLevel"] = keys[i];
+			if (Follows(i, u) is > 0 and var follows)
+				o["velocity"] = follows;
 			var mods = Edges.Where(e => e.To == i).Select(e => (JsonNode)new JsonObject { ["op"] = $"op{e.From + 1}", ["index"] = Math.Round(Index, 4) }).ToArray();
 			if (mods.Length > 0)
 				o["modulatedBy"] = new JsonArray(mods);
@@ -346,6 +362,8 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 			};
 			if (FilterNumbers(u).Track is > 0 and var track)
 				patch["filter"]!["keyTrack"] = Math.Round(track, 3);
+			if (Follows(Ops.Length, u) is > 0 and var follows)
+				patch["filter"]!["velocity"] = follows;
 		}
 		return patch;
 	}
@@ -520,8 +538,18 @@ public static class Mutations
 				var from = same ? i : Array.FindIndex(parent.Genome.Ops, o => ReferenceEquals(o, child.Ops[i]));
 				u[mine + i] = from < 0 ? time.StartOf(child.Ops[i].Heard) : parent.Unit[theirs + from];
 			}
-			for (var i = kept; mine + i < u.Length; i++)
-				u[mine + i] = parent.Unit[parent.Unit.Length - (u.Length - mine - i)];
+			for (var i = kept; mine + i < child.VelocityAt; i++)
+				u[mine + i] = parent.Unit[parent.Genome.VelocityAt - (child.VelocityAt - mine - i)];
+		}
+		if (child.Dynamic)
+		{
+			for (var i = 0; i < child.Ops.Length; i++)
+			{
+				var from = same ? i : Array.FindIndex(parent.Genome.Ops, o => ReferenceEquals(o, child.Ops[i]));
+				u[child.VelocityAt + i] = from < 0 ? Genome.VelocityStart : parent.Unit[parent.Genome.VelocityAt + from];
+			}
+			if (child.Filter is not null)
+				u[^1] = parent.Genome.Filter is null ? 0 : parent.Unit[^1];
 		}
 		return u;
 	}

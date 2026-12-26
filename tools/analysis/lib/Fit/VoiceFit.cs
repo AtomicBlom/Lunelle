@@ -116,7 +116,7 @@ public static class VoiceFit
 		Candidate Start(Genome g, double[]? unit = null)
 		{
 			// The SNES stage has no moments to judge an envelope by
-			g = g with { Pivot = pivot, Time = options.SnesStage ? null : target.Timing };
+			g = g with { Pivot = pivot, Dynamic = target.Dynamic, Time = options.SnesStage ? null : target.Timing };
 			return new(g, unit is null ? g.Middle() : g.Extend(unit), double.PositiveInfinity);
 		}
 		var rng = new Random(seed);

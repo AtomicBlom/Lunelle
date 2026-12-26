@@ -11,6 +11,10 @@ public sealed class TargetNote
 	public required double[] Audio { get; init; }
 	public required int Rate { get; init; }
 	public required Harmonics Tone { get; init; }
+
+	/// <summary>How hard it was played, over 0 to 1.</summary>
+	public double Velocity { get; init; } = 1;
+
 	/// <summary>The rate the frames of the sample behind this note pass at, in hertz, where there is one and it's known: what a
 	/// console's stage (<see cref="SnesStage"/>) plays a patch at.</summary>
 	public double? SampleRate { get; init; }
@@ -41,12 +45,12 @@ public sealed class TargetNote
 	private Breath? _breath;
 
 	/// <summary>A note heard from its start at pitch <paramref name="midi"/>, or null where it's silent: no tone to fit.</summary>
-	public static TargetNote? From(double[] audio, int rate, double midi, double maxHz, double? sampleRate = null)
+	public static TargetNote? From(double[] audio, int rate, double midi, double maxHz, double? sampleRate = null, double velocity = 1)
 	{
 		var tone = Harmonics.FromAudio(audio, rate, Pitch.Hz(midi), rate / 10, 60, maxHz);
 		if (tone.Power.Skip(1).Sum() <= 1e-12)
 			return null;
-		var n = new TargetNote { Midi = midi, Audio = audio, Rate = rate, Tone = tone, SampleRate = sampleRate };
+		var n = new TargetNote { Midi = midi, Audio = audio, Rate = rate, Tone = tone, SampleRate = sampleRate, Velocity = velocity };
 		n.Prepare();
 		return n;
 	}
@@ -110,6 +114,24 @@ public sealed class Target
 	public Timing? Timing => Struck ? new(true, Shape.Of(HeardEnvelope), Shape.Of(ModulatorEnvelope))
 		: ComesIn ? new(false, Shape.Of(HeardEnvelope) with { Attack = Attack!.Value }, Shape.Of(ModulatorEnvelope) with { Attack = Attack!.Value }) : null;
 
+	/// <summary>Whether its notes are played at more than one velocity, so how a patch follows it can be found.</summary>
+	public bool Dynamic => Notes.Any(n => n.Velocity != Notes[0].Velocity);
+
+	/// <summary>Its notes by how hard they're played, and each pitch's softest and loudest, by their places.</summary>
+	public int[][] PlayedAlike => _alike ??= Dynamics.Alike(Notes);
+	public (int Soft, int Loud)[] SoftAndLoud => _pairs ??= Dynamics.Pairs(Notes);
+
+	private int[][]? _alike;
+	private (int, int)[]? _pairs;
+
+	/// <summary>
+	/// How far its soft notes are under its loud ones, in dB, or null where it has none at both or their recordings have been
+	/// levelled: where soft is nearly as loud as loud, its loudness says nothing.
+	/// </summary>
+	public double? LoudnessStep => (_step ??= Dynamics.Step(SoftAndLoud, [.. Notes.Select(n => Listen.Level(n.Audio, n.Rate))])) is >= 3 and var step ? step : null;
+
+	private double? _step;
+
 	/// <summary>The vibrato and tremolo its notes share, which every patch gets.</summary>
 	public Motion Motion => _motion ??= Motion.Of(Notes);
 
@@ -134,6 +156,8 @@ public sealed class Target
 			var wav = $"{stem}-note-{i}.wav";
 			Wav.Write(Path.Combine(dir, wav), Notes[i].Audio, Notes[i].Rate);
 			var note = new JsonObject { ["midi"] = Notes[i].Midi, ["wav"] = wav };
+			if (Notes[i].Velocity != 1)
+				note["velocity"] = Notes[i].Velocity;
 			if (Notes[i].SampleRate is { } sampleRate)
 				note["sampleRate"] = sampleRate;
 			notes.Add((JsonNode)note);
@@ -177,8 +201,11 @@ public sealed class Target
 		{
 			var (audio, rate) = Wav.Read(Path.Combine(dir, (string)n!["wav"]!));
 			var midi = (double)n["midi"]!;
+			var velocity = (double?)n["velocity"] ?? 1;
+			if (velocity is not (> 0 and <= 1))
+				throw new InvalidDataException($"{path}: a velocity of {velocity.ToString(CultureInfo.InvariantCulture)}, which isn't over 0 and at most 1");
 			// Where the file doesn't say the sample's rate, its loop does: so many frames to a period
-			if (TargetNote.From(audio, rate, midi, maxHz, (double?)n["sampleRate"] ?? Pitch.Hz(midi) * loop?.Period) is { } note)
+			if (TargetNote.From(audio, rate, midi, maxHz, (double?)n["sampleRate"] ?? Pitch.Hz(midi) * loop?.Period, velocity) is { } note)
 				notes.Add(note);
 		}
 		if (notes.Count == 0)
@@ -188,7 +215,7 @@ public sealed class Target
 		{
 			Name = (string?)j["name"] ?? Path.GetFileName(path).Split('.')[0],
 			About = (string?)j["about"] ?? "",
-			Notes = [.. notes.OrderBy(n => n.Midi)],
+			Notes = [.. notes.OrderBy(n => n.Midi).ThenBy(n => n.Velocity)],
 			MaxHz = maxHz,
 			HeardEnvelope = envelope,
 			ModulatorEnvelope = (string?)j["modulatorEnvelope"] ?? ModulatorsOf(envelope),
@@ -198,5 +225,5 @@ public sealed class Target
 	}
 
 	public string Describe() => string.Create(CultureInfo.InvariantCulture,
-		$"{Name}: notes {string.Join(", ", Notes.Select(n => n.Midi.ToString("0.0", CultureInfo.InvariantCulture)))}, envelope {HeardEnvelope}{(Motion.Still ? "" : $", {Motion}")}{(Struck ? ", struck" : ComesIn ? string.Create(CultureInfo.InvariantCulture, $", coming in over {Attack * 1000:0} ms") : ", its attack not in the recordings")}");
+		$"{Name}: notes {string.Join(", ", Notes.Select(n => n.Midi.ToString("0.0", CultureInfo.InvariantCulture) + (n.Velocity == 1 ? "" : string.Create(CultureInfo.InvariantCulture, $" at {n.Velocity:0.##}"))))}, envelope {HeardEnvelope}{(Motion.Still ? "" : $", {Motion}")}{(Struck ? ", struck" : ComesIn ? string.Create(CultureInfo.InvariantCulture, $", coming in over {Attack * 1000:0} ms") : ", its attack not in the recordings")}");
 }
