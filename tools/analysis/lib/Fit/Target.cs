@@ -30,6 +30,16 @@ public sealed class TargetNote
 		Period = FastPath.Snap(Tone.F0).Period;
 	}
 
+	/// <summary>Its tone as it dies.</summary>
+	public Moments Moments(double maxHz) => _moments ??= Fit.Moments.Of(Audio, Rate, maxHz);
+
+	private Moments? _moments;
+
+	/// <summary>The noise under it, band by band.</summary>
+	public Breath Breath(double maxHz) => _breath ??= Fit.Breath.Of(Audio, Rate, Tone.F0, Rate / 10, maxHz);
+
+	private Breath? _breath;
+
 	/// <summary>A note heard from its start at pitch <paramref name="midi"/>, or null where it's silent: no tone to fit.</summary>
 	public static TargetNote? From(double[] audio, int rate, double midi, double maxHz, double? sampleRate = null)
 	{
@@ -61,6 +71,9 @@ public sealed class Target
 	public required string ModulatorEnvelope { get; init; }
 	public double HoldSeconds { get; init; } = 0.6;
 	public string About { get; init; } = "";
+
+	/// <summary>Whether it's struck or plucked: its envelope falls to nothing while it's held.</summary>
+	public bool Struck => HeardEnvelope.Split(' ') is ["decay", ..] || (HeardEnvelope.Split(' ') is ["adsr", _, _, var sustain, ..] && double.Parse(sustain, CultureInfo.InvariantCulture) == 0);
 
 	/// <summary>The vibrato and tremolo its notes share, which every patch gets.</summary>
 	public Motion Motion => _motion ??= Motion.Of(Notes);

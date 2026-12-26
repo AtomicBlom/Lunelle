@@ -76,8 +76,9 @@ public class KeyboardTests
 		struck = new Target { Name = "struck", Notes = struck.Notes, MaxHz = 15000, HeardEnvelope = "adsr 0.002 1.5 0 0.1", ModulatorEnvelope = "adsr 0.002 1.5 0 0.1" };
 		var g = Fm with { Pivot = 60 };
 		double[] u = [0.55, 1, 0.5, Genome.KeyLevelNone];
-		var cost = new Analysis.Fit.Judge(struck).Score(g, u).Cost;
-		Listen.Hear("", new Scored(g, u, cost, 0, 0), struck).FullCost.ShouldBe(cost, 0.25);
+		// By brightness: how far the modulators have fallen is how bright it is
+		var (cost, bright, _) = new Analysis.Fit.Judge(struck).Score(g, u);
+		Listen.Hear("", new Scored(g, u, cost, 0, 0), struck).BrightnessOff.ShouldBe(bright, 0.15);
 	}
 
 	[Test]

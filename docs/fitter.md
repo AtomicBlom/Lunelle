@@ -225,7 +225,7 @@ In `tools/analysis/fit.cs` and `tools/analysis/lib/`:
 - **Genomes** (§2): sine, saw and pulse operators, phase-modulation edges, feedback, heard operators, ratio genes, a
   filter over what's heard (low, band or high pass: cutoff, Q and how far it follows the note), locks, the YM2612's
   eight algorithms. A filter counts as an operator does in the charge for complexity. In the fast path it's a gain on
-  each harmonic, Lunelle's own response at that frequency. Not yet: noise, struck resonances, strings and tubes, the
+  each harmonic, Lunelle's own response at that frequency. Not yet: strings and tubes, the
   filter's envelope, drive. Not yet: fixed and measured ratios, detune, envelope families searched, the drum templates as
   locked genomes.
 - **Search** (§3): CMA-ES for the numbers; rounds of successive halving (120, 500, 1600 scorings), survivors kept by
@@ -241,6 +241,20 @@ In `tools/analysis/fit.cs` and `tools/analysis/lib/`:
   averaged over the notes that reach it), then the notes' cut to fewer harmonics. The notes' version is the nearer
   where a sampler's interpolation dulls the loop. Not yet: a harmonic wave as a genome's operator, under FM or beside
   sines, and a wavetable for tones whose colour moves.
+- **What rings** (`ModesFit.cs`), for struck targets in an open fit. Partials are read off each note (frequency, level at
+  the strike, seconds to fall 60 dB), grouped over the notes by ratio, and made into banks of 2 to 9 modes, the lowest in
+  an operator of its own and the rest in one or several, each with its `keyLevel` and `keyDecay`. A model of the ringing,
+  worked out and not rendered, tunes the numbers. Lunelle's envelopes rise in half a millisecond at the least, so the tap
+  that drives them gives a mode 12 dB less an octave from about 1 kHz up: the model has it, and the modes' levels make up
+  for it. A mode's ratio is the same on every note, where a real bar's overtones drift a little over the keyboard. Not
+  yet: modes under or beside searched operators.
+- **Moments** (`Moments.cs`): a struck note is judged at four moments, its bands from true frequencies. Only the finalists
+  are: the search over operators still hears one steady stretch, and its operators share one envelope.
+- **Noise** (`NoiseFit.cs`, `Breath.cs`), in an open fit, after the search and not in it: noise adds to a tone without
+  changing it. From how a patch was heard and what Lunelle's noise is known to give each band, the level, colour, keyLevel
+  and a knock's decay are worked out by sums, and then it's heard again. The six nearest patches are tried with it. A held
+  note's noise is the middling bin of the gaps between its harmonics, so a vibrato's skirts aren't taken for breath. Not
+  yet: noise that follows the note, or modulates it.
 - **Targets** (§7): recordings, looped samples, SoundFont instruments and target files. A recording's envelope is drawn
   from its level: a rise, a decay and a slower fall.
 - **Drums**: the templates (kick, tom, two snares, timpani, measured modes), their judge and differential evolution,

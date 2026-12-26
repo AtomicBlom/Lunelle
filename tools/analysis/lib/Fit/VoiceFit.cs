@@ -66,6 +66,12 @@ public static class VoiceFit
 		// The wave takes seconds and one thread's worth of work; the search has the rest of the machine meanwhile
 		var waves = Task.Run(() => HarmonicFit.Run(target, TextWriter.Null, options.SnesStage));
 		var operators = options.HarmonicOnly ? [] : Operators(target, options, log);
+		// What rings, for what's struck: not a YM2612's, nor yet heard through the SNES stage
+		if (target.Struck && options is { Open: true, SnesStage: false, HarmonicOnly: false })
+			operators = [.. operators, .. ModesFit.Run(target, options.Seed)];
+		// Noise, for the nearest of them: a YM2612's voices have none, and the SNES stage's bands don't tell it from the tone
+		if (options is { Open: true, SnesStage: false, HarmonicOnly: false })
+			operators = [.. operators, .. operators.OrderBy(h => Weighed(h, options)).Take(6).ToList().SelectMany(h => NoiseFit.Add(h, target, options.Seed))];
 		var finalists = operators.Concat(waves.GetAwaiter().GetResult().Take(options.HarmonicOnly ? int.MaxValue : 3))
 			.OrderBy(h => Weighed(h, options)).ToList();
 		var chosen = Choose(finalists, options);

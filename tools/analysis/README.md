@@ -32,13 +32,24 @@ so the wave is a fallback. Of operator patches that sound alike, the one with fe
 `chosen.patch.json`, every finalist in `patches/`, and `index.html`, where they're heard beside the reference.
 
 A target of more than one pitch is fitted with levels that follow the keyboard: one `keyLevel` for all the modulators, and
-one for the heard operators above the lowest. What a patch leaves between its harmonics, more than the reference has there
-(breath and bow count for the reference), is charged for: 6 dB costs 1. So is a patch that's much louder at one end of
-the keyboard than the other: more than 3 dB from its own mean. The page and the log also say how far a note's
+one for the heard operators above the lowest. A patch that's much louder at one end of
+the keyboard than the other is charged for it: more than 3 dB from its own mean. The page and the log also say how far a note's
 loudness is from the reference's, which isn't in the cost, since recordings are often levelled.
 
 **Vibrato and tremolo** are measured from the recordings, not searched, and every patch of the fit gets them: where at least
 half of the notes waver at one steady rate, at their middle depth. A player's slow drift doesn't count.
+
+**What's struck or plucked** (its envelope falls to nothing while it's held) is also fitted, with `--open`, as what rings: a
+short tap driving a bank of resonances (Lunelle's `modes`), each with a ratio, a level and a decay read off the recordings
+and then tuned. The ratios needn't be whole, as a glockenspiel's aren't, and each overtone dies in its own time. These
+patches ring on after the note is let go. They stand beside the operator patches and the better one is chosen, each mode
+charged as an operator is. A struck note's cost is taken at four moments, from the strike to 0.6 s after it, with each
+partial at its true frequency.
+
+**Noise** is put to the nearest patches last, with `--open`: a breath or a bow under a held note, a knock (a third of a second
+at most) at the front of a struck one, white, pink, or white through one broad resonance. It's kept where the patch is nearer
+with it by more than it's charged as a part. A held note's noise is judged band by band from the gaps between its harmonics,
+too little counting as much as too much, half as heavily as its tone.
 
 Every patch gets the `gain` that has its loudest note peak at half of full scale, so fits stand beside each other and none
 clips.
