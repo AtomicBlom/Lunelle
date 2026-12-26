@@ -22,6 +22,9 @@ public sealed record Heard(string Label, string Structure, double FastCost, Json
 	/// <summary>Each note's own cost.</summary>
 	public double[] Costs { get; init; } = [];
 
+	/// <summary>2 where it repeats every two of the note's periods.</summary>
+	public int Step { get; init; } = 1;
+
 	/// <summary>The rate of <see cref="Audio"/>.</summary>
 	public int Rate { get; init; } = Listen.Rate;
 
@@ -30,8 +33,8 @@ public sealed record Heard(string Label, string Structure, double FastCost, Json
 
 	public int Operators => Patch["operators"]!.AsArray().Count;
 
-	/// <summary>How many things there are to turn: the operators, and the filter.</summary>
-	public int Parts => Operators + (Patch["filter"] is null ? 0 : 1);
+	/// <summary>How many things there are to turn: the operators, each mode of the ones that ring, and the filter.</summary>
+	public int Parts => Patch["operators"]!.AsArray().Sum(o => Math.Max(1, (o!["modes"] as JsonArray)?.Count ?? 1)) + (Patch["filter"] is null ? 0 : 1);
 
 	/// <summary>One harmonic wave, not operators.</summary>
 	public bool Harmonic => Patch["operators"]!.AsArray().Any(o => (string?)o!["kind"] == "harmonics");
@@ -113,6 +116,25 @@ public static class Listen
 		Hear(label, Levelled(target.Motion.Onto(s.Genome.ToPatch(s.Unit, $"{target.About}: {s.Genome}{s.Genome.KeysText(s.Unit)}", target.HeardEnvelope, target.ModulatorEnvelope)), target),
 			s.Genome + s.Genome.KeysText(s.Unit), s.Cost, s.Genome.HasHalf ? 2 : 1, target, snesStage);
 
+	/// <summary>A played note's steady tone, at the harmonics the reference's note has.</summary>
+	public static Harmonics ToneOf(double[] x, int rate, TargetNote note, int step) =>
+		Harmonics.FromAudio(x, rate, Pitch.Hz(note.Midi) / step, rate / 10, (note.Tone.Power.Length - 1) * step, double.MaxValue) with { F0 = note.Tone.F0 / step, Step = step };
+
+	/// <summary>How far one tone's bands are from another's, the RMS in dB over those either is heard in.</summary>
+	public static double BandsOff(double[] bands, double[] wanted)
+	{
+		double sq = 0;
+		var counted = 0;
+		for (var b = 0; b < Ear.Bands; b++)
+		{
+			if (bands[b] <= -50 && wanted[b] <= -50)
+				continue;
+			sq += (bands[b] - wanted[b]) * (bands[b] - wanted[b]);
+			counted++;
+		}
+		return counted > 0 ? Math.Sqrt(sq / counted) : 0;
+	}
+
 	/// <summary>Any patch, judged as a genome's is: <paramref name="step"/> 2 where it repeats every two of the note's periods.
 	/// With <paramref name="snesStage"/>, it's judged as a SNES would play it.</summary>
 	public static Heard Hear(string label, JsonObject patch, string structure, double fastCost, int step, Target target, bool snesStage = false)
@@ -131,38 +153,33 @@ public static class Listen
 			var note = target.Notes[n];
 			audio[n] = Render(patch, note.Midi, target.HoldSeconds, 1.0);
 			var f0 = 440 * Math.Pow(2, (note.Midi - 69) / 12);
-			Harmonics ToneOf(double[] x, int at) => Harmonics.FromAudio(x, at, f0 / step, at / 10, (note.Tone.Power.Length - 1) * step, double.MaxValue) with { F0 = note.Tone.F0 / step, Step = step };
 			StagedNote? staged = null;
 			if (clean is not null)
 			{
 				clean[n] = audio[n];
 				staged = new StagedNote(note);
-				costs[n] += staged.Overshoot(ToneOf(clean[n], Rate));
+				costs[n] += staged.Overshoot(ToneOf(clean[n], Rate, note, step));
 				var slower = staged.Slower;
 				var given = slower == 1 ? clean[n]
 					: Render(Slowed(patch, slower), note.Midi - 12 * Math.Log2(slower), target.HoldSeconds * slower, slower);
 				audio[n] = SnesStage.Through(given, Rate * slower, note.SampleRate!.Value);
 			}
-			var tone = ToneOf(audio[n], rate);
+			var tone = ToneOf(audio[n], rate, note, step);
 			tone = staged?.Heard(tone) ?? tone;
 			var (wanted, centre) = staged is null ? (note.Bands, note.Centre) : (staged.Bands, staged.Centre);
 			var bands = Ear.BandLevels(tone);
 			if (n == target.Notes.Length / 2)
 				middleBands = bands;
-			double sq = 0;
-			var counted = 0;
-			for (var b = 0; b < Ear.Bands; b++)
-			{
-				if (bands[b] <= -50 && wanted[b] <= -50)
-					continue;
-				sq += (bands[b] - wanted[b]) * (bands[b] - wanted[b]);
-				counted++;
-			}
 			var off = Ear.Centre(tone) - centre;
-			costs[n] += (counted > 0 ? Math.Sqrt(sq / counted) : 0) / 6 + 2 * Math.Abs(off);
+			// A struck note is judged as it dies, not by one stretch of it. The SNES stage has its own bands, so there it isn't
+			var bandsOff = target.Struck && !snesStage ? note.Moments(target.MaxHz).Off(Moments.Of(audio[n], rate, target.MaxHz)) : BandsOff(bands, wanted);
+			costs[n] += bandsOff / 6 + 2 * Math.Abs(off);
 			bright += off;
 			var db = Fit.Noise.Between(audio[n], rate, f0 / step, rate / 10);
-			costs[n] += Fit.Noise.Charge(db, note.NoiseDb);
+			// A held note's noise is wanted as much as it's unwanted; a struck one's is in its moments, and there and on the SNES
+			// stage only too much is charged for
+			costs[n] += target.Struck || snesStage ? Fit.Noise.Charge(db, note.NoiseDb)
+				: Breath.Weight * note.Breath(target.MaxHz).Off(Breath.Of(audio[n], rate, f0 / step, rate / 10, target.MaxHz).Db) / 6;
 			noise = (Math.Max(noise.Db, db), Math.Max(noise.Over, 6 * Fit.Noise.Charge(db, note.NoiseDb)));
 			own[n] = Level(audio[n], rate);
 			loud[n] = own[n] - Level(note.Audio, note.Rate);
@@ -179,7 +196,7 @@ public static class Listen
 			env += m > 0 ? Math.Sqrt(e / m) : 0;
 		}
 		var n0 = target.Notes.Length;
-		return new Heard(label, structure, fastCost, patch, audio, OverNotes.Cost(costs) + (patch["operators"]!.AsArray().Any(o => o!["keyLevel"] is not null) ? Evenness.Charge(own) : 0), env / n0, bright / n0, middleBands) { Rate = rate, Clean = clean, Noise = noise, Costs = costs, LoudnessOffDb = loud.Max(l => Math.Abs(l - loud.Average())) };
+		return new Heard(label, structure, fastCost, patch, audio, OverNotes.Cost(costs) + (patch["operators"]!.AsArray().Any(o => o!["keyLevel"] is not null) ? Evenness.Charge(own) : 0), env / n0, bright / n0, middleBands) { Step = step, Rate = rate, Clean = clean, Noise = noise, Costs = costs, LoudnessOffDb = loud.Max(l => Math.Abs(l - loud.Average())) };
 	}
 
 	// A note's level over the stretch its tone is read from, about its middle: a narrow pulse's isn't 0
