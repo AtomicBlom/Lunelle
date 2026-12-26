@@ -22,7 +22,7 @@ public sealed record VoiceFitOptions
 	/// <summary>The harmonic wave alone, with no search.</summary>
 	public bool HarmonicOnly { get; init; }
 
-	/// <summary>Added to an operator patch's cost for each operator, so of two that sound alike the simpler wins.</summary>
+	/// <summary>Added to an operator patch's cost for each operator, and for a filter, so of two that sound alike the simpler wins.</summary>
 	public double OperatorCharge { get; init; } = 0.02;
 
 	/// <summary>
@@ -43,7 +43,7 @@ public sealed record VoiceFitResult(IReadOnlyList<Heard> Finalists, Heard Chosen
 public static class VoiceFit
 {
 	public static double Weighed(Heard h, VoiceFitOptions options) =>
-		h.FullCost + (h.Harmonic ? options.HarmonicPenalty : options.OperatorCharge * h.Operators);
+		h.FullCost + (h.Harmonic ? options.HarmonicPenalty : options.OperatorCharge * h.Parts);
 
 	/// <summary>
 	/// The operator patch with the least weighed cost, unless the best harmonic wave is nearer the target than it by more
@@ -94,7 +94,7 @@ public static class VoiceFit
 
 		// The finalists: the front (error against operator count), then the palette's best cells not already in it
 		var front = palette.Front();
-		var finalists = front.Select(s => (Label: $"front-{s.Genome.Ops.Length}op", Scored: s)).ToList();
+		var finalists = front.Select(s => (Label: $"front-{s.Genome.Ops.Length}op{(s.Genome.Filter is null ? "" : "-filter")}", Scored: s)).ToList();
 		// Cells differ already (operators, brightness, hollowness): the best ten within about 4 dB of the best
 		var others = palette.Cells.Where(s => !front.Contains(s) && s.Cost < best + 0.6).Take(10);
 		finalists.AddRange(others.Select((s, i) => ($"palette-{i + 1}", s)));
@@ -107,16 +107,16 @@ public static class VoiceFit
 		// The start: the YM2612's algorithms with ratios drawn from the prior (or 1s and small multiples), and the prior's voices
 		// A target of more than one pitch: the patch may follow the keyboard, its levels searched at the middle note
 		double? pivot = target.Notes.Select(n => Math.Round(n.Midi)).Distinct().Count() > 1 ? target.Notes[target.Notes.Length / 2].Midi : null;
-		Candidate Start(Genome g, double[] unit) =>
-			new(g with { Pivot = pivot }, pivot is null ? unit : [.. unit, Genome.KeyLevelNone, Genome.KeyLevelNone], double.PositiveInfinity);
+		Candidate Start(Genome g, double[]? unit = null)
+		{
+			g = g with { Pivot = pivot };
+			return new(g, unit is null ? g.Middle() : pivot is null ? unit : [.. unit, Genome.KeyLevelNone, Genome.KeyLevelNone], double.PositiveInfinity);
+		}
 		var rng = new Random(seed);
 		var start = new List<Candidate>();
 		// With the structure open, half start wired at random, so what's found needn't be near a chip's voice
 		for (var k = 0; open && k < 24; k++)
-		{
-			var g = Genome.Random(rng);
-			start.Add(Start(g, [.. Enumerable.Repeat(0.6, g.Dims)]));
-		}
+			start.Add(Start(Genome.Random(rng)));
 		for (var alg = 0; alg < 8; alg++)
 			for (var k = 0; k < (open ? 3 : 6); k++)
 			{
@@ -124,7 +124,7 @@ public static class VoiceFit
 					prior?.SampleRatio(rng, Genome.Algorithm(alg, [1, 1, 1, 1]).Ops[i].Heard) ?? (k == 0 ? 1 : Genome.Ratios[rng.Next(1, 6)]))]);
 				if (open)
 					g = g with { StructureLocked = false };
-				start.Add(Start(g, [.. Enumerable.Repeat(0.6, g.Dims)]));
+				start.Add(Start(g));
 			}
 		if (prior is not null)
 			foreach (var (name, genome, unit) in prior.Voices)

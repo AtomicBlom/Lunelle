@@ -55,6 +55,8 @@ public sealed class Judge(Target target, bool snesStage = false)
 			// Exactly the reference's harmonics, placed at its pitch: the period is snapped, the comparison is not
 			double[] now = [.. g.LevelsAt(note.Midi, levels, keys).Select((l, o) => l * (g.Ops[o].Heard ? _heard : _bent))];
 			var raw = FastPath.Tone(g, now, fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
+			if (g.FilterFor(note.Midi, u) is { } filter)
+				raw = filter.Through(raw, note.Tone.F0 / raw.Step, FastPath.Rate * (_staged?[i].Slower ?? 1));
 			var tone = raw with { F0 = note.Tone.F0 / raw.Step };
 			if (tone.Power.Skip(1).Sum() <= 1e-20)
 				return (100, 0, 0);
@@ -96,20 +98,20 @@ public sealed class Judge(Target target, bool snesStage = false)
 /// </summary>
 public sealed class Palette
 {
-	private readonly ConcurrentDictionary<(int, int, int), Scored> _cells = new();
+	private readonly ConcurrentDictionary<(int, bool, int, int), Scored> _cells = new();
 
 	public void Offer(Scored s)
 	{
-		var key = (s.Genome.Ops.Length, (int)Math.Round(Math.Clamp(s.BrightnessOff, -1.5, 1.5) * 4), (int)Math.Min(4, s.OddShare * 5));
+		var key = (s.Genome.Ops.Length, s.Genome.Filter is not null, (int)Math.Round(Math.Clamp(s.BrightnessOff, -1.5, 1.5) * 4), (int)Math.Min(4, s.OddShare * 5));
 		_cells.AddOrUpdate(key, s, (_, old) => s.Cost < old.Cost ? s : old);
 	}
 
 	public IReadOnlyList<Scored> Cells => [.. _cells.Values.OrderBy(s => s.Cost)];
 
-	/// <summary>The best at each operator count that beats every patch with fewer: error against complexity.</summary>
+	/// <summary>The best at each count of parts (the operators, and a filter) that beats every patch with fewer: error against complexity.</summary>
 	public IReadOnlyList<Scored> Front()
 	{
-		var best = _cells.Values.GroupBy(s => s.Genome.Ops.Length).Select(g => g.MinBy(s => s.Cost)!).OrderBy(s => s.Genome.Ops.Length).ToList();
+		var best = _cells.Values.GroupBy(s => s.Genome.Parts).Select(g => g.MinBy(s => s.Cost)!).OrderBy(s => s.Genome.Parts).ToList();
 		var front = new List<Scored>();
 		foreach (var s in best)
 			if (front.Count == 0 || s.Cost < front[^1].Cost)

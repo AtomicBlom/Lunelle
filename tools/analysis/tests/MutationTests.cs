@@ -23,7 +23,7 @@ public class MutationTests
 			for (var k = 0; k < child.Ops.Length; k++)
 				u[k].ShouldBe(Array.FindIndex(g.Ops, o => ReferenceEquals(o, child.Ops[k])) is >= 0 and var from ? parent.Unit[from] : Mutations.NewLevel);
 			if (child.Ops.Any(o => ReferenceEquals(o, g.Ops[0])))
-				u[child.Ops.Length + child.Ops.TakeWhile(o => !ReferenceEquals(o, g.Ops[0])).Count(o => o.Feedback)].ShouldBe(0.85);
+				u[child.Ops.Length + child.Ops.TakeWhile(o => !ReferenceEquals(o, g.Ops[0])).Count(o => o.HasOwn)].ShouldBe(0.85);
 			u[^2..].ShouldBe([0.2, 0.9]);
 		}
 		more.ShouldBeGreaterThan(50);

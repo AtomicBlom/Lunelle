@@ -1,4 +1,5 @@
 using System.Numerics;
+using BinaryVibrance.Sirrow.Dsp;
 
 namespace Analysis.Fit;
 
@@ -87,7 +88,16 @@ public static class FastPath
 			double y1 = 0, y2 = 0, before = 0, past = 0;
 			var baseAt = i * total;
 			var mi = mods[i];
-			for (var s = 0; s < total; s++)
+			if (g.Ops[i].Kind != OpKind.Sine)
+			{
+				// Lunelle's own band-limited waves
+				for (var s = 0; s < total; s++)
+				{
+					var turn = dt * s - Math.Floor(dt * s);
+					o[baseAt + s] = level * (g.Ops[i].Kind == OpKind.Saw ? PolyBlep.Saw((float)turn, (float)dt) : PolyBlep.Square((float)turn, (float)dt, (float)feedback[i]));
+				}
+			}
+			else for (var s = 0; s < total; s++)
 			{
 				double m = 0;
 				for (var j = 0; j < mi.Count; j++)

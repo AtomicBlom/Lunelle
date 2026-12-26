@@ -40,13 +40,16 @@ loudness is from the reference's, which isn't in the cost, since recordings are 
 **Vibrato and tremolo** are measured from the recordings, not searched, and every patch of the fit gets them: where at least
 half of the notes waver at one steady rate, at their middle depth. A player's slow drift doesn't count.
 
+Every patch gets the `gain` that has its loudest note peak at half of full scale, so fits stand beside each other and none
+clips.
+
 The cost over several notes is their root mean square, so one bad note isn't hidden by the easy ones. The page has each
 note's own cost under its player.
 
 | Option | |
 |---|---|
 | `--notes 48,60,72` | The MIDI notes to fit a sample at. By default its root and the octaves either side, or its instrument's zones. |
-| `--open` | Lets the search leave the YM2612's eight algorithms and four operators. |
+| `--open` | Lets the search leave the YM2612's eight algorithms and four sines: one to eight operators wired any way, sines, saws and pulses, and a filter over them. |
 | `--prior p.json` | Starts from a style: `fit prior p.json <patchDir> ...` learns one from a folder of patches. |
 | `--rounds n`, `--searches n`, `--seed n` | How long a search runs (12), how many there are, each from its own start (3), and the seed (1). One search can settle on a middling structure. |
 | `--harmonic-only` | The wave alone, with no search. |
