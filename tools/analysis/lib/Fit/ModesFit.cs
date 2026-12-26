@@ -109,9 +109,14 @@ public static class ModesFit
 	/// </summary>
 	/// <param name="Ratios">The modes' ratios, the lowest first: that one is the note, in an operator of its own.</param>
 	/// <param name="Operators">How many operators the modes are shared between, since a keyLevel is an operator's.</param>
-	public sealed record Bank(double[] Ratios, int Operators, double Pivot, bool Keyboard)
+	public sealed record Bank(double[] Ratios, int Operators, double Pivot, bool Keyboard, bool Dynamic = false)
 	{
-		public int Dims => Ratios.Length * 2 + (Keyboard ? 2 * Operators : 0);
+		public int Dims => VelocityAt + (Dynamic ? Operators : 0);
+
+		private int VelocityAt => Ratios.Length * 2 + (Keyboard ? 2 * Operators : 0);
+
+		/// <summary>How far an operator follows the velocity, 0 to 1.</summary>
+		public double Follows(double[] u, int op) => Dynamic ? Math.Round(u[VelocityAt + op], 3) : 0;
 
 		/// <summary>The operator a mode is in: the overtones shared out in order.</summary>
 		public int Of(int mode) => mode == 0 ? 0 : 1 + (mode - 1) * (Operators - 1) / (Ratios.Length - 1);
@@ -138,10 +143,10 @@ public static class ModesFit
 		}
 
 		/// <summary>One mode at a note, struck: its level in dB as it's heard, and its decay.</summary>
-		public (double Db, double Decay) At(double[] u, int mode, double midi)
+		public (double Db, double Decay) At(double[] u, int mode, double midi, double velocity = 1)
 		{
 			var (db, decay) = Given(u, mode, midi);
-			return (db + Struck(Ratios[mode] * Pitch.Hz(midi)), decay);
+			return (db + Struck(Ratios[mode] * Pitch.Hz(midi)) + (Dynamic ? 20 * Math.Log10(Math.Max(1e-6, Dynamics.Level(Follows(u, Of(mode)), velocity))) : 0), decay);
 		}
 
 		public JsonObject ToPatch(double[] u, string about)
@@ -151,7 +156,7 @@ public static class ModesFit
 			JsonNode Mode(int m) => $"at {F(Math.Round(Ratios[m], 3))} {F(Given(u, m, 60).Decay)} {(Math.Pow(10, (Given(u, m, 60).Db - top) / 20)).ToString("0.#######", CultureInfo.InvariantCulture)}";
 			var ops = new JsonArray(new JsonObject { ["name"] = "strike", ["kind"] = "level", ["envelope"] = Tap });
 			var outs = new JsonArray();
-			void Bank(string name, IEnumerable<int> modes, (double Level, double Decay) keys)
+			void Bank(string name, IEnumerable<int> modes, (double Level, double Decay) keys, double follows)
 			{
 				var (keyLevel, keyDecay) = keys;
 				var of = modes.Select(Mode).ToArray();
@@ -160,11 +165,13 @@ public static class ModesFit
 					o["keyLevel"] = keyLevel;
 				if (keyDecay != 0)
 					o["keyDecay"] = keyDecay;
+				if (follows > 0)
+					o["velocity"] = follows;
 				ops.Add((JsonNode)o);
 				outs.Add((JsonNode)new JsonObject { ["op"] = name });
 			}
 			foreach (var op in Enumerable.Range(0, Ratios.Length).GroupBy(Of))
-				Bank(op.Key == 0 ? "note" : Operators == 2 ? "overtones" : $"overtones{op.Key}", op, Keys(u, op.Key));
+				Bank(op.Key == 0 ? "note" : Operators == 2 ? "overtones" : $"overtones{op.Key}", op, Keys(u, op.Key), Follows(u, op.Key));
 			return new JsonObject { ["format"] = "lunelle-patch/2", ["about"] = about, ["operators"] = ops, ["out"] = outs };
 		}
 	}
@@ -201,7 +208,7 @@ public static class ModesFit
 			var k = Math.Max(1, Math.Round(bank.Ratios[m]));
 			if (k >= note.Tone.Power.Length)
 				continue;
-			var (db, decay) = bank.At(u, m, note.Midi);
+			var (db, decay) = bank.At(u, m, note.Midi, note.Velocity);
 			var p = Math.Pow(10, db / 10) * Held(0.1, window, decay, steps);
 			sum += p;
 			weighted += p * Ear.ErbRate(k * note.Tone.F0);
@@ -223,7 +230,7 @@ public static class ModesFit
 	}
 
 	/// <summary>A bank's moments at a note, worked out and not rendered.</summary>
-	public static Moments Ringing(Bank bank, double[] u, double midi, double maxHz)
+	public static Moments Ringing(Bank bank, double[] u, double midi, double maxHz, double velocity = 1)
 	{
 		const int steps = 8;
 		var power = new double[Moments.Dying.Length][];
@@ -234,7 +241,7 @@ public static class ModesFit
 			var hz = bank.Ratios[m] * Pitch.Hz(midi);
 			if (hz > maxHz || hz >= 0.45 * Listen.Rate)
 				continue;
-			var (db, decay) = bank.At(u, m, midi);
+			var (db, decay) = bank.At(u, m, midi, velocity);
 			var a = Math.Pow(10, db / 10);
 			for (var t = 0; t < power.Length; t++)
 				Moments.Add(power[t], hz, a * Held(Moments.Dying[t], Moments.Window, decay, steps));
@@ -260,30 +267,30 @@ public static class ModesFit
 		{
 			var (size, operators) = shape;
 			var modes = shared.Take(size).OrderBy(p => p.Ratio).ToList();
-			var bank = new Bank([.. modes.Select(p => p.Ratio)], operators, pivot, keyboard);
+			var bank = new Bank([.. modes.Select(p => p.Ratio)], operators, pivot, keyboard, target.Dynamic);
 			double Cost(double[] u)
 			{
 				Span<double> costs = stackalloc double[target.Notes.Length], loud = stackalloc double[target.Notes.Length];
 				for (var i = 0; i < costs.Length; i++)
 				{
-					costs[i] = wanted[i].Off(Ringing(bank, u, target.Notes[i].Midi, target.MaxHz)) / 6 + 2 * Math.Abs(Centre(bank, u, target.Notes[i]) - target.Notes[i].Centre);
+					costs[i] = wanted[i].Off(Ringing(bank, u, target.Notes[i].Midi, target.MaxHz, target.Notes[i].Velocity)) / 6 + 2 * Math.Abs(Centre(bank, u, target.Notes[i]) - target.Notes[i].Centre);
 					double held = 0;
 					for (var m = 0; m < bank.Ratios.Length; m++)
 					{
 						// The mean over the stretch a note's level is read from
-						var (db, decay) = bank.At(u, m, target.Notes[i].Midi);
+						var (db, decay) = bank.At(u, m, target.Notes[i].Midi, target.Notes[i].Velocity);
 						var k = 6 * Math.Log(10) / decay;
 						held += Math.Pow(10, db / 10) * (Math.Exp(-0.1 * k) - Math.Exp(-0.5 * k)) / k;
 					}
-					loud[i] = 10 * Math.Log10(held + 1e-15);
+					loud[i] = 10 * Math.Log10(held + 1e-15) + Dynamics.Db(target.Notes[i].Velocity);
 				}
-				return OverNotes.Cost(costs) + (keyboard ? Evenness.Charge(loud) : 0);
+				return OverNotes.Cost(costs) + Dynamics.Charge(target, loud, keyboard);
 			}
 			// What makes up for the tap from one octave to the next, so each note starts as loud
 			double Rise(double ratio) => Struck(ratio * Pitch.Hz(pivot)) - Struck(2 * ratio * Pitch.Hz(pivot));
 			var most = modes.Max(p => p.Db);
 			double[] start = [.. modes.Select(p => Bank.LevelToUnit(p.Db - most - 3)), .. modes.Select(p => Bank.DecayToUnit(p.Decay)), .. keyboard ? (double[])[.. Enumerable.Range(0, operators).Select(op => Bank.KeyLevelToUnit(Rise(Enumerable.Range(0, size).Where(m => bank.Of(m) == op).Average(m => bank.Ratios[m])))),
-				.. Enumerable.Repeat(0.4, operators)] : []];
+				.. Enumerable.Repeat(0.4, operators)] : [], .. Enumerable.Repeat(Genome.VelocityStart, target.Dynamic ? operators : 0)];
 			var best = Enumerable.Range(0, 3).Select(k => Cmaes.Minimize(Cost, start, 0.1 + 0.08 * k, 700 * bank.Dims, new Random(seed + 100 * size + 10 * operators + k))).MinBy(r => r.Cost);
 			var words = "a tap ringing " + string.Join(", ", bank.Ratios.Order().Select(r => "×" + r.ToString("0.##", CultureInfo.InvariantCulture)));
 			var patch = Listen.Levelled(bank.ToPatch(best.Best, $"{target.About}: {words}"), target);

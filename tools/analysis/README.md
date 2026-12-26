@@ -45,6 +45,10 @@ heard operators' and the modulators', so a note can brighten as it starts; but o
 attacks. Many are cut to start at full level, and then there's nothing to read an attack from: the log says "its attack
 not in the recordings", and the target's own envelope is used as it is.
 
+**Soft and loud.** Where a target file gives its notes a `velocity`, more than one of them, each is played at its own, and
+how far each operator and the filter follow it is found too: a modulator that does brightens a loud note. If the loud
+recordings are louder by 3 dB or more, they haven't been levelled, and how much louder the patch gets counts as well.
+
 **What's struck or plucked** (its envelope falls to nothing while it's held) is also fitted, with `--open`, as what rings: a
 short tap driving a bank of resonances (Lunelle's `modes`), each with a ratio, a level and a decay read off the recordings
 and then tuned. The ratios needn't be whole, as a glockenspiel's aren't, and each overtone dies in its own time. These
@@ -122,7 +126,8 @@ drum), or writes a target file for `fit sound`:
 ```
 
 Each note is held for `hold` seconds under the envelope. A note's `sampleRate` (optional) is the rate its sample's frames
-were played at, for `--stage`. `loop` (optional) is the sample's loop and its fundamental's
+were played at, for `--stage`. Its `velocity` (optional, over 0 to 1, and 1 if it's not given)
+is how hard it was played. `loop` (optional) is the sample's loop and its fundamental's
 period in it. `Target.Save` writes one.
 
 ## Tests

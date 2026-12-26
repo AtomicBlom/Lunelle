@@ -255,7 +255,12 @@ In `tools/analysis/fit.cs` and `tools/analysis/lib/`:
 - **Envelopes** (`Timing.cs`), found with the other numbers: of a struck target a decay for each operator and two
   `keyDecay`s, of a held one an attack for the heard operators and one for the modulators. A child keeps its parent's
   decays by operator. Not yet: an attack each, a held note's fall, and anything under the SNES stage, which has no
-  moments. Targets' velocities aren't read yet either.
+  moments.
+- **Velocity** (`Dynamics.cs`), where a target has notes at more than one: each note is played at its own, and how far each
+  operator and the filter follow it is searched, a number each (Lunelle's `velocity`). What rings, and noise, get theirs
+  the same way. Where the recordings kept their levels (loud at least 3 dB over soft), the step from soft to loud is judged
+  too, over the pitches together and with 3 dB free. A patch's evenness over the keyboard is among notes played alike. Not
+  yet: velocities out of a SoundFont's zones. A patch can't have less of a step than the velocity squared gives it.
 - **Noise** (`NoiseFit.cs`, `Breath.cs`), in an open fit, after the search and not in it: noise adds to a tone without
   changing it. From how a patch was heard and what Lunelle's noise is known to give each band, the level, colour, keyLevel
   and a knock's decay are worked out by sums, and then it's heard again. The six nearest patches are tried with it. A held

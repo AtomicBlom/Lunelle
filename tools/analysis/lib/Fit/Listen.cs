@@ -45,7 +45,7 @@ public static class Listen
 {
 	public const int Rate = 48000;
 
-	public static double[] Render(JsonObject patch, double midi, double hold, double seconds)
+	public static double[] Render(JsonObject patch, double midi, double hold, double seconds, double velocity = 1)
 	{
 		using var session = new OfflineSession(Rate);
 		var chip = new SynthChip(new ChipOptions { Voices = 4 });
@@ -53,7 +53,7 @@ public static class Listen
 		var instrument = chip.AddInstrument(PatchFile.Load(patch.ToJsonString()));
 		session.RenderSeconds(0.01);
 		session.Clear();
-		chip.Play(instrument, (float)midi, 1f, seconds: (float)hold);
+		chip.Play(instrument, (float)midi, (float)velocity, seconds: (float)hold);
 		session.RenderSeconds(seconds);
 		return [.. session.Left().Select(v => (double)v)];
 	}
@@ -67,10 +67,10 @@ public static class Listen
 	/// </summary>
 	public static JsonObject Levelled(JsonObject patch, Target target)
 	{
-		// Played far down, so nothing clips while it's measured
+		// Every pitch as hard as it goes, whatever the target's notes are played at, and far down, so nothing clips while it's measured
 		const double down = -40;
 		patch["gain"] = down;
-		var peak = target.Notes.Max(n => Render(patch, n.Midi, target.HoldSeconds, 1).Max(Math.Abs));
+		var peak = target.Notes.Select(n => n.Midi).Distinct().Max(m => Render(patch, m, target.HoldSeconds, 1).Max(Math.Abs));
 		if (peak > 0)
 			patch["gain"] = Math.Round(down + 20 * Math.Log10(Peak / peak), 1);
 		else
@@ -151,7 +151,7 @@ public static class Listen
 		for (var n = 0; n < target.Notes.Length; n++)
 		{
 			var note = target.Notes[n];
-			audio[n] = Render(patch, note.Midi, target.HoldSeconds, 1.0);
+			audio[n] = Render(patch, note.Midi, target.HoldSeconds, 1.0, note.Velocity);
 			var f0 = 440 * Math.Pow(2, (note.Midi - 69) / 12);
 			StagedNote? staged = null;
 			if (clean is not null)
@@ -161,7 +161,7 @@ public static class Listen
 				costs[n] += staged.Overshoot(ToneOf(clean[n], Rate, note, step));
 				var slower = staged.Slower;
 				var given = slower == 1 ? clean[n]
-					: Render(Slowed(patch, slower), note.Midi - 12 * Math.Log2(slower), target.HoldSeconds * slower, slower);
+					: Render(Slowed(patch, slower), note.Midi - 12 * Math.Log2(slower), target.HoldSeconds * slower, slower, note.Velocity);
 				audio[n] = SnesStage.Through(given, Rate * slower, note.SampleRate!.Value);
 			}
 			var tone = ToneOf(audio[n], rate, note, step);
@@ -197,11 +197,11 @@ public static class Listen
 			env += m > 0 ? Math.Sqrt(e / m) : 0;
 		}
 		var n0 = target.Notes.Length;
-		return new Heard(label, structure, fastCost, patch, audio, OverNotes.Cost(costs) + (patch["operators"]!.AsArray().Any(o => o!["keyLevel"] is not null) ? Evenness.Charge(own) : 0), env / n0, bright / n0, middleBands) { Step = step, Rate = rate, Clean = clean, Noise = noise, Costs = costs, LoudnessOffDb = loud.Max(l => Math.Abs(l - loud.Average())) };
+		return new Heard(label, structure, fastCost, patch, audio, OverNotes.Cost(costs) + Dynamics.Charge(target, own, patch["operators"]!.AsArray().Any(o => o!["keyLevel"] is not null)), env / n0, bright / n0, middleBands) { Step = step, Rate = rate, Clean = clean, Noise = noise, Costs = costs, LoudnessOffDb = loud.Max(l => Math.Abs(l - loud.Average())) };
 	}
 
 	// A note's level over the stretch its tone is read from, about its middle: a narrow pulse's isn't 0
-	private static double Level(double[] x, int rate)
+	internal static double Level(double[] x, int rate)
 	{
 		var held = x.Skip(rate / 10).Take(rate * 2 / 5).DefaultIfEmpty().ToArray();
 		var middle = held.Average();
@@ -283,7 +283,7 @@ public static class Listen
 			.Append(heard.Any(h => h.Clean is not null) ? " Each patch is judged as a SNES would play it, the upper player and the graph; the lower player is the patch itself, which is what's saved." : "").Append("</p>");
 		sb.Append("<table><tr><th>patch</th><th>structure</th><th class=n>fast</th><th class=n>Lunelle</th><th class=n>weighed</th><th class=n>env dB</th><th class=n>bright</th><th class=n>noise dB</th><th class=n>loud dB</th><th>bands</th>");
 		foreach (var note in target.Notes)
-			sb.Append("<th>").Append(Name(note.Midi)).Append("</th>");
+			sb.Append("<th>").Append(Name(note.Midi)).Append(note.Velocity == 1 ? "" : string.Create(CultureInfo.InvariantCulture, $" at {note.Velocity:0.##}")).Append("</th>");
 		sb.Append("</tr><tr><td><b>reference</b></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>");
 		for (var n = 0; n < target.Notes.Length; n++)
 			sb.Append($"<td><audio controls preload=none src='wav/reference-{n}.wav'></audio></td>");

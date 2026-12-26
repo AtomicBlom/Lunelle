@@ -89,6 +89,8 @@ public static class HarmonicFit
 			["envelope"] = target.HeardEnvelope,
 			["harmonics"] = new JsonArray([.. levels.Take(n).Select(l => (JsonNode)Math.Round(l < 1e-4 ? 0 : l, 5))]),
 		};
+		if (Dynamics.Follow(target) is > 0 and var follow)
+			op["velocity"] = follow;
 		if (phases is not null)
 			op["harmonicPhases"] = new JsonArray([.. phases.Take(n).Select(p => (JsonNode)Math.Round(p, 4))]);
 		return target.Motion.Onto(new JsonObject
