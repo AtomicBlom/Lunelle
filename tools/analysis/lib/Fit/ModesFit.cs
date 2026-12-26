@@ -226,7 +226,7 @@ public static class ModesFit
 	public static Moments Ringing(Bank bank, double[] u, double midi, double maxHz)
 	{
 		const int steps = 8;
-		var power = new double[Moments.From.Length][];
+		var power = new double[Moments.Dying.Length][];
 		for (var t = 0; t < power.Length; t++)
 			power[t] = new double[Ear.Bands];
 		for (var m = 0; m < bank.Ratios.Length; m++)
@@ -237,7 +237,7 @@ public static class ModesFit
 			var (db, decay) = bank.At(u, m, midi);
 			var a = Math.Pow(10, db / 10);
 			for (var t = 0; t < power.Length; t++)
-				Moments.Add(power[t], hz, a * Held(Moments.From[t], Moments.Window, decay, steps));
+				Moments.Add(power[t], hz, a * Held(Moments.Dying[t], Moments.Window, decay, steps));
 		}
 		return new(power);
 	}

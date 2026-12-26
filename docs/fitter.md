@@ -217,8 +217,8 @@ The fitter knows nothing of any console's file formats: a reference is a WAV, a 
 In `tools/analysis/fit.cs` and `tools/analysis/lib/`:
 
 - **Measures** (§1): ERB band levels with the masking floor, brightness (the ERB centre), odd harmonics' share, at each
-  of the target's notes; the envelope's level over the first second as a check. Not yet: the attack weighted in the
-  search, spectral flux, the multi-resolution loss.
+  of the target's notes; the envelope's level over the first second as a check. Not yet: spectral
+  flux, the multi-resolution loss.
 - **The fast path** (§1), checked against Lunelle by `fit check` (within a decibel a harmonic, feedback included)
   and on every finalist, which is rendered through Lunelle and judged again. A ×0.5 operator doubles the period it
   computes. It drifts from Lunelle where high notes alias (a ×10 carrier at E6).
@@ -226,7 +226,7 @@ In `tools/analysis/fit.cs` and `tools/analysis/lib/`:
   filter over what's heard (low, band or high pass: cutoff, Q and how far it follows the note), locks, the YM2612's
   eight algorithms. A filter counts as an operator does in the charge for complexity. In the fast path it's a gain on
   each harmonic, Lunelle's own response at that frequency. Not yet: strings and tubes, the
-  filter's envelope, drive. Not yet: fixed and measured ratios, detune, envelope families searched, the drum templates as
+  filter's envelope, drive. Not yet: fixed and measured ratios, detune, the drum templates as
   locked genomes.
 - **Search** (§3): CMA-ES for the numbers; rounds of successive halving (120, 500, 1600 scorings), survivors kept by
   shape first, children by mutation starting from their parent's numbers. `--open` unlocks the structure. Grouping is
@@ -248,8 +248,14 @@ In `tools/analysis/fit.cs` and `tools/analysis/lib/`:
   that drives them gives a mode 12 dB less an octave from about 1 kHz up: the model has it, and the modes' levels make up
   for it. A mode's ratio is the same on every note, where a real bar's overtones drift a little over the keyboard. Not
   yet: modes under or beside searched operators.
-- **Moments** (`Moments.cs`): a struck note is judged at four moments, its bands from true frequencies. Only the finalists
-  are: the search over operators still hears one steady stretch, and its operators share one envelope.
+- **Moments** (`Moments.cs`): a struck note is judged at four moments, its bands from true frequencies, and a held one whose
+  recordings have their attacks at five over its first half second. The search hears them too: one period for each moment,
+  with every operator held at the level its envelope has there. So a struck patch costs four tones a note to score, not
+  one; operators no feedback reaches are worked out several samples at a time to pay for it.
+- **Envelopes** (`Timing.cs`), found with the other numbers: of a struck target a decay for each operator and two
+  `keyDecay`s, of a held one an attack for the heard operators and one for the modulators. A child keeps its parent's
+  decays by operator. Not yet: an attack each, a held note's fall, and anything under the SNES stage, which has no
+  moments. Targets' velocities aren't read yet either.
 - **Noise** (`NoiseFit.cs`, `Breath.cs`), in an open fit, after the search and not in it: noise adds to a tone without
   changing it. From how a patch was heard and what Lunelle's noise is known to give each band, the level, colour, keyLevel
   and a knock's decay are worked out by sums, and then it's heard again. The six nearest patches are tried with it. A held

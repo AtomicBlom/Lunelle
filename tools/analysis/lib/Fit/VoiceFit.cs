@@ -115,8 +115,9 @@ public static class VoiceFit
 		double? pivot = target.Notes.Select(n => Math.Round(n.Midi)).Distinct().Count() > 1 ? target.Notes[target.Notes.Length / 2].Midi : null;
 		Candidate Start(Genome g, double[]? unit = null)
 		{
-			g = g with { Pivot = pivot };
-			return new(g, unit is null ? g.Middle() : pivot is null ? unit : [.. unit, Genome.KeyLevelNone, Genome.KeyLevelNone], double.PositiveInfinity);
+			// The SNES stage has no moments to judge an envelope by
+			g = g with { Pivot = pivot, Time = options.SnesStage ? null : target.Timing };
+			return new(g, unit is null ? g.Middle() : g.Extend(unit), double.PositiveInfinity);
 		}
 		var rng = new Random(seed);
 		var start = new List<Candidate>();
