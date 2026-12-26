@@ -41,6 +41,28 @@ public sealed class Judge(Target target, bool snesStage = false)
 
 	public Target Target => target;
 
+	// How long the stretch is that a steady tone is read from
+	private const double Steady = 16384.0 / 48000;
+
+	// A note whose envelopes are searched, at each moment it's judged at: every operator as loud as its envelope leaves it then
+	private double Moving(TargetNote note, Shape[] shapes, double[] levels, Func<double[], Harmonics> played)
+	{
+		var at = target.Read!;
+		var wanted = note.Moments(target.MaxHz, at);
+		var power = new double[at.Length][];
+		for (var m = 0; m < at.Length; m++)
+		{
+			if (wanted.Power[m] is null)
+				continue;
+			var tone = played([.. levels.Select((l, o) => l * shapes[o].Over(at[m], Moments.Window))]);
+			power[m] = new double[Ear.Bands];
+			for (var k = 1; k < tone.Power.Length; k++)
+				if (k * note.Tone.F0 / tone.Step <= target.MaxHz)
+					Moments.Add(power[m], k * note.Tone.F0 / tone.Step, tone.Power[k]);
+		}
+		return wanted.Off(new Moments(power));
+	}
+
 	public (double Cost, double BrightnessOff, double OddShare) Score(Genome g, double[] u)
 	{
 		var (levels, fb) = g.Numbers(u);
@@ -52,11 +74,16 @@ public sealed class Judge(Target target, bool snesStage = false)
 		for (var i = 0; i < target.Notes.Length; i++)
 		{
 			var note = target.Notes[i];
+			var filter = g.FilterFor(note.Midi, u);
+			var at = g.LevelsAt(note.Midi, levels, keys);
 			// Exactly the reference's harmonics, placed at its pitch: the period is snapped, the comparison is not
-			double[] now = [.. g.LevelsAt(note.Midi, levels, keys).Select((l, o) => l * (g.Ops[o].Heard ? _heard : _bent))];
-			var raw = FastPath.Tone(g, now, fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
-			if (g.FilterFor(note.Midi, u) is { } filter)
-				raw = filter.Through(raw, note.Tone.F0 / raw.Step, FastPath.Rate * (_staged?[i].Slower ?? 1));
+			Harmonics Played(double[] now)
+			{
+				var tone = FastPath.Tone(g, now, fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
+				return filter?.Through(tone, note.Tone.F0 / tone.Step, FastPath.Rate * (_staged?[i].Slower ?? 1)) ?? tone;
+			}
+			Shape[]? shapes = g.Time is null ? null : [.. g.Ops.Select((_, o) => g.EnvelopeOf(o, note.Midi, u).Shape)];
+			var raw = Played(shapes is null ? [.. at.Select((l, o) => l * (g.Ops[o].Heard ? _heard : _bent))] : [.. at.Select((l, o) => l * shapes[o].Over(0.1, Steady))]);
 			var tone = raw with { F0 = note.Tone.F0 / raw.Step };
 			if (tone.Power.Skip(1).Sum() <= 1e-20)
 				return (100, 0, 0);
@@ -68,21 +95,10 @@ public sealed class Judge(Target target, bool snesStage = false)
 				if (tone.Power.Skip(1).Sum() <= 1e-20)
 					return (100, 0, 0);
 			}
-			var bands = Ear.BandLevels(tone);
 			var (wanted, centre) = _staged is null ? (note.Bands, note.Centre) : (_staged[i].Bands, _staged[i].Centre);
-			double sq = 0;
-			var counted = 0;
-			for (var b = 0; b < Ear.Bands; b++)
-			{
-				if (bands[b] <= -50 && wanted[b] <= -50)
-					continue;
-				var d = bands[b] - wanted[b];
-				sq += d * d;
-				counted++;
-			}
-			var rms = counted > 0 ? Math.Sqrt(sq / counted) : 0;
 			var off = Ear.Centre(tone) - centre;
-			costs[i] += rms / 6 + Math.Abs(off) * 2 + Noise.Charge(raw.NoiseDb, note.NoiseDb);
+			costs[i] += (shapes is null ? Listen.BandsOff(Ear.BandLevels(tone), wanted) : Moving(note, shapes, at, Played)) / 6
+				+ Math.Abs(off) * 2 + Noise.Charge(raw.NoiseDb, note.NoiseDb);
 			bright += off;
 			odd += Ear.OddShare(tone);
 		}

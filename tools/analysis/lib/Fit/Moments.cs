@@ -9,13 +9,15 @@ namespace Analysis.Fit;
 /// </summary>
 public sealed class Moments
 {
-	/// <summary>When each is read from, in seconds after the strike, and for how long.</summary>
-	public static readonly double[] From = [0, 0.08, 0.25, 0.6];
+	/// <summary>When each is read from, in seconds after the start: a struck note as it dies, or a held one as it comes in.</summary>
+	public static readonly double[] Dying = [0, 0.08, 0.25, 0.6], Coming = [0, 0.04, 0.1, 0.2, 0.45];
+
+	/// <summary>How long each is.</summary>
 	public const double Window = 0.08;
 
 	private const int Size = 8192;
 
-	private readonly double[]?[] _db = new double[From.Length][];
+	private readonly double[]?[] _db;
 
 	/// <summary>Each moment's power in the bands, null where there was nothing to read.</summary>
 	public double[]?[] Power { get; }
@@ -24,14 +26,15 @@ public sealed class Moments
 	public static double BinHz(int rate) => (double)rate / Size;
 
 	/// <summary>The moments a recording is long enough to have.</summary>
-	public static Moments Of(double[] audio, int rate, double maxHz)
+	public static Moments Of(double[] audio, int rate, double maxHz, double[]? at = null)
 	{
 		const int n = Size;
-		var power = new double[From.Length][];
+		at ??= Dying;
+		var power = new double[at.Length][];
 		var len = Math.Min(n, (int)(Window * rate));
-		for (var m = 0; m < From.Length; m++)
+		for (var m = 0; m < at.Length; m++)
 		{
-			var from = (int)(From[m] * rate);
+			var from = (int)(at[m] * rate);
 			if (from + len > audio.Length)
 				continue;
 			var buf = new Complex[n];
@@ -49,6 +52,7 @@ public sealed class Moments
 	public Moments(double[]?[] power)
 	{
 		Power = power;
+		_db = new double[power.Length][];
 		var top = power.Max(p => p?.Max() ?? 0);
 		for (var m = 0; m < power.Length; m++)
 		{

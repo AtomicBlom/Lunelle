@@ -105,17 +105,22 @@ public static class NoiseFit
 		var step = heard.Step;
 		var held = notes.Select((n, i) => Breath.Of(heard.Audio[i], Listen.Rate, Pitch.Hz(n.Midi) / step, from, target.MaxHz)).ToArray();
 		var tones = notes.Select((n, i) => Listen.ToneOf(heard.Audio[i], Listen.Rate, n, step)).ToArray();
-		var moments = notes.Select((n, i) => Moments.Of(heard.Audio[i], Listen.Rate, target.MaxHz)).ToArray();
+		var moments = notes.Select((n, i) => Moments.Of(heard.Audio[i], Listen.Rate, target.MaxHz, target.Read)).ToArray();
 		// The patch's own loudness: a noise's level is against it
 		var own = Math.Sqrt(heard.Audio.Average(x => x.Take(Listen.Rate / 2).Average(v => v * v)));
 		if (own <= 0)
 			return [];
+		// A breath comes in as the patch does: by the envelope of the first operator heard
+		var first = (string?)heard.Patch["out"]![0]!["op"];
+		var comesIn = (string?)heard.Patch["operators"]!.AsArray().First(o => (string?)o!["name"] == first)!["envelope"] ?? target.HeardEnvelope;
+		var breath = Fit.Shape.Of(comesIn);
 		var filter = notes.Select(n => Filter(heard.Patch, n.Midi)).ToArray();
 
 		double Cost(Shape shape, double[]? u)
 		{
 			Span<double> costs = stackalloc double[notes.Length];
 			var density = Density(shape.Colour == Colour.Pink);
+			var envelope = u is not null && shape.Struck ? new Fit.Shape(0.0005, shape.Decay(u), 0, 0) : breath;
 			for (var i = 0; i < notes.Length; i++)
 			{
 				var note = notes[i];
@@ -132,7 +137,7 @@ public static class NoiseFit
 					}
 				}
 				// How much of it is left by the stretch the tone is read from
-				var left = u is null || !shape.Struck ? 1 : Left(0.1, held[i].Window / Listen.Rate / 0.375, shape.Decay(u));
+				var left = Left(envelope, 0.1, held[i].Window / Listen.Rate / 0.375);
 				var tone = tones[i];
 				var power = (double[])tone.Power.Clone();
 				for (var k = 1; k < power.Length; k++)
@@ -140,19 +145,21 @@ public static class NoiseFit
 						power[k] += noise[b] * held[i].Window * left * tone.F0 / held[i].BinHz;
 				tone = tone with { Power = power };
 				costs[i] = 2 * Math.Abs(Ear.Centre(tone) - note.Centre);
-				if (target.Struck)
+				if (target.Read is { } at)
 				{
-					var by = new double[Moments.From.Length][];
+					var by = new double[at.Length][];
 					for (var m = 0; m < by.Length; m++)
 					{
 						by[m] = (double[])(moments[i].Power[m] ?? new double[Ear.Bands]).Clone();
-						var still = (u is null ? 0 : Left(Moments.From[m], Moments.Window, shape.Decay(u))) * 0.375 * Moments.Window * Listen.Rate;
+						var still = Left(envelope, at[m], Moments.Window) * 0.375 * Moments.Window * Listen.Rate;
 						for (var b = 0; b < Ear.Bands; b++)
 							by[m][b] += noise[b] * still * (Hz(b + 1) - Hz(b)) / Moments.BinHz(Listen.Rate);
 					}
-					costs[i] += note.Moments(target.MaxHz).Off(new Moments(by)) / 6;
+					costs[i] += note.Moments(target.MaxHz, at).Off(new Moments(by)) / 6;
 				}
 				else
+					costs[i] += Listen.BandsOff(Ear.BandLevels(tone), note.Bands) / 6;
+				if (!target.Struck)
 				{
 					double added = 0;
 					var with = new double[Ear.Bands];
@@ -163,7 +170,7 @@ public static class NoiseFit
 					}
 					for (var b = 0; b < Ear.Bands; b++)
 						with[b] = 10 * Math.Log10((Math.Pow(10, held[i].Db[b] / 10) * held[i].Total + with[b]) / (held[i].Total + added) + 1e-12);
-					costs[i] += Listen.BandsOff(Ear.BandLevels(tone), note.Bands) / 6 + Breath.Weight * note.Breath(target.MaxHz).Off(with) / 6;
+					costs[i] += Breath.Weight * note.Breath(target.MaxHz).Off(with) / 6;
 				}
 			}
 			return OverNotes.Cost(costs);
@@ -181,7 +188,7 @@ public static class NoiseFit
 			var level = own / gain * Math.Pow(10, (shape.Level(u) + key * (60 - pivot) / 12) / 20);
 			var patch = heard.Patch.DeepClone().AsObject();
 			var ops = patch["operators"]!.AsArray();
-			ops.Add((JsonNode)Operator(colour == Colour.Pink, shape.Struck ? $"decay {F(shape.Decay(u))}" : target.HeardEnvelope, level, key));
+			ops.Add((JsonNode)Operator(colour == Colour.Pink, shape.Struck ? $"decay {F(shape.Decay(u))}" : comesIn, level, key));
 			if (colour == Colour.Body)
 				ops.Add((JsonNode)new JsonObject
 				{
@@ -197,20 +204,8 @@ public static class NoiseFit
 		static string F(double v) => v.ToString("0.#####", CultureInfo.InvariantCulture);
 	}
 
-	// The share of a decaying noise's power left over a stretch, by the window it's read through
-	private static double Left(double from, double seconds, double decay)
-	{
-		const int steps = 8;
-		double left = 0, all = 0;
-		for (var s = 0; s < steps; s++)
-		{
-			var at = (s + 0.5) / steps;
-			var w = Moments.Shape(at);
-			left += w * w * Math.Pow(10, -6 * (from + at * seconds) / decay);
-			all += w * w;
-		}
-		return left / all;
-	}
+	// The share of a noise's power its envelope leaves over a stretch
+	private static double Left(Fit.Shape envelope, double from, double seconds) => envelope.Over(from, seconds) is var l ? l * l : 0;
 
 	// A patch's filter at a note, from its file
 	private static FilterNow? Filter(JsonObject patch, double midi)

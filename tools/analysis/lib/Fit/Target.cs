@@ -30,8 +30,8 @@ public sealed class TargetNote
 		Period = FastPath.Snap(Tone.F0).Period;
 	}
 
-	/// <summary>Its tone as it dies.</summary>
-	public Moments Moments(double maxHz) => _moments ??= Fit.Moments.Of(Audio, Rate, maxHz);
+	/// <summary>Its tone as it dies, or as it comes in.</summary>
+	public Moments Moments(double maxHz, double[]? at = null) => _moments ??= Fit.Moments.Of(Audio, Rate, maxHz, at);
 
 	private Moments? _moments;
 
@@ -74,6 +74,41 @@ public sealed class Target
 
 	/// <summary>Whether it's struck or plucked: its envelope falls to nothing while it's held.</summary>
 	public bool Struck => HeardEnvelope.Split(' ') is ["decay", ..] || (HeardEnvelope.Split(' ') is ["adsr", _, _, var sustain, ..] && double.Parse(sustain, CultureInfo.InvariantCulture) == 0);
+
+	/// <summary>
+	/// How long its notes take to come in, for a held target whose recordings have their attacks: the middle one's time to
+	/// come within a decibel of its held level. 0 where most of them start as loud as they go on, their attacks cut off.
+	/// </summary>
+	public double? Attack => _attack ??= Struck ? double.NaN : AttackOf(Notes);
+
+	private double? _attack;
+
+	/// <summary>Whether there's an attack to fit.</summary>
+	public bool ComesIn => Attack is double.NaN ? false : Attack > 0;
+
+	private static double AttackOf(TargetNote[] notes)
+	{
+		var each = notes.Select(n =>
+		{
+			var hop = (int)(Math.Max(0.02, 2 / n.Tone.F0) * n.Rate);
+			double Db(int from) => 10 * Math.Log10(n.Audio.Skip(from).Take(hop).DefaultIfEmpty().Average(v => v * v) + 1e-14);
+			var held = 10 * Math.Log10(n.Audio.Skip(n.Rate / 4).Take(n.Rate / 2).DefaultIfEmpty().Average(v => v * v) + 1e-14);
+			if (Db(0) > held - 9)
+				return 0.0;
+			var at = 0;
+			while (at < n.Rate / 2 && Db(at) < held - 1)
+				at += n.Rate / 200;
+			return (at + hop / 2.0) / n.Rate;
+		}).Order().ToArray();
+		return each.Count(a => a > 0) * 2 > each.Length ? each[each.Length / 2] : 0;
+	}
+
+	/// <summary>The moments its notes are judged at, or null for one steady stretch.</summary>
+	public double[]? Read => Struck ? Fit.Moments.Dying : ComesIn ? Fit.Moments.Coming : null;
+
+	/// <summary>What of the envelopes a search has to find.</summary>
+	public Timing? Timing => Struck ? new(true, Shape.Of(HeardEnvelope), Shape.Of(ModulatorEnvelope))
+		: ComesIn ? new(false, Shape.Of(HeardEnvelope) with { Attack = Attack!.Value }, Shape.Of(ModulatorEnvelope) with { Attack = Attack!.Value }) : null;
 
 	/// <summary>The vibrato and tremolo its notes share, which every patch gets.</summary>
 	public Motion Motion => _motion ??= Motion.Of(Notes);
@@ -163,5 +198,5 @@ public sealed class Target
 	}
 
 	public string Describe() => string.Create(CultureInfo.InvariantCulture,
-		$"{Name}: notes {string.Join(", ", Notes.Select(n => n.Midi.ToString("0.0", CultureInfo.InvariantCulture)))}, envelope {HeardEnvelope}{(Motion.Still ? "" : $", {Motion}")}");
+		$"{Name}: notes {string.Join(", ", Notes.Select(n => n.Midi.ToString("0.0", CultureInfo.InvariantCulture)))}, envelope {HeardEnvelope}{(Motion.Still ? "" : $", {Motion}")}{(Struck ? ", struck" : ComesIn ? string.Create(CultureInfo.InvariantCulture, $", coming in over {Attack * 1000:0} ms") : ", its attack not in the recordings")}");
 }

@@ -83,9 +83,17 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 
 	/// <summary>
 	/// The numbers searched, all in 0–1: each operator's level, then each feedback amount or pulse width, then what follows
-	/// the keyboard, then the filter's cutoff, resonance and (where there's a keyboard to follow) tracking.
+	/// the keyboard, then the filter's cutoff, resonance and (where there's a keyboard to follow) tracking, then the envelopes'.
 	/// </summary>
-	public int Dims => FilterAt + (Filter is null ? 0 : Pivot is null ? 2 : 3);
+	public int Dims => TimeAt + (Time?.Dims(Ops.Length, Pivot is not null) ?? 0);
+
+	/// <summary>What of the envelopes is searched too, or null for the target's own on every operator.</summary>
+	public Timing? Time { get; init; }
+
+	/// <summary>Where the envelopes' numbers start: last of all.</summary>
+	public int TimeAt => FilterAt + FilterDims;
+
+	private int FilterDims => Filter is null ? 0 : Pivot is null ? 2 : 3;
 
 	/// <summary>How many things there are to turn: the operators, and the filter.</summary>
 	public int Parts => Ops.Length + (Filter is null ? 0 : 1);
@@ -111,8 +119,41 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 		if (Pivot is not null)
 			u[at] = u[at + 1] = KeyLevelNone;
 		if (Filter is not null)
-			(FilterOpen.AsSpan(1, Dims - FilterAt - 1)).CopyTo(u.AsSpan(FilterAt + 1));
+			(FilterOpen.AsSpan(1, FilterDims - 1)).CopyTo(u.AsSpan(FilterAt + 1));
+		StartTimes(u);
 		return u;
+	}
+
+	private void StartTimes(double[] u)
+	{
+		if (Time is not { } time)
+			return;
+		if (time.Struck)
+			for (var i = 0; i < Ops.Length; i++)
+				u[TimeAt + i] = time.StartOf(Ops[i].Heard);
+		else
+			(u[TimeAt], u[TimeAt + 1]) = (time.StartOf(true), time.StartOf(false));
+		if (time.Struck && Pivot is not null)
+			u[^1] = u[^2] = Timing.KeyDecayStart;
+	}
+
+	/// <summary>Numbers for this genome from those of the same one with less searched: what they lack starts where <see cref="Middle"/> has it.</summary>
+	public double[] Extend(double[] unit)
+	{
+		var u = Middle();
+		unit.CopyTo(u, 0);
+		return u;
+	}
+
+	/// <summary>Each operator's envelope at a note, where the envelopes are searched, and the keyDecay it has.</summary>
+	public (Shape Shape, double KeyDecay) EnvelopeOf(int op, double midi, ReadOnlySpan<double> u)
+	{
+		var time = Time!;
+		var own = Ops[op].Heard ? time.Heard : time.Bent;
+		if (!time.Struck)
+			return (own with { Attack = Timing.Attack(u[TimeAt + (Ops[op].Heard ? 0 : 1)]) }, 0);
+		var key = Pivot is null ? 0 : Timing.KeyDecay(u[TimeAt + Ops.Length + (Ops[op].Heard ? 0 : 1)]);
+		return (own with { Sustain = 0, Decay = Timing.Decay(u[TimeAt + op]) * Math.Pow(1 - key, (midi - (Pivot ?? midi)) / 12) }, key);
 	}
 
 	/// <summary>The filter's cutoff at the pivot (100 Hz to 16 kHz), its Q (0.5 to 8), and how far the cutoff follows the note.</summary>
@@ -267,6 +308,13 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 			if (Ops[i].Ratio != 1)
 				o["ratio"] = Ops[i].Ratio;
 			o["envelope"] = Ops[i].Heard ? heardEnvelope : modulatorEnvelope;
+			if (Time is not null)
+			{
+				var (shape, keyDecay) = EnvelopeOf(i, 60, u);
+				o["envelope"] = shape.ToString();
+				if (keyDecay > 0)
+					o["keyDecay"] = keyDecay;
+			}
 			o["level"] = Math.Round(Math.Max(levels[i], 1e-5), levels[i] < 0.01 ? 7 : 5);
 			if (Ops[i].Kind == OpKind.Pulse)
 				o["pulseWidth"] = Math.Round(fb[i], 3);
@@ -459,10 +507,22 @@ public static class Mutations
 			for (var i = 0; i < 2; i++)
 				u[fAt + i] = parent.Genome.Pivot is null ? Genome.KeyLevelNone : parent.Unit[at + i];
 		// A filter put in starts open, so the child starts as its parent
-		for (var i = child.FilterAt; i < u.Length; i++)
+		for (var i = child.FilterAt; i < child.TimeAt; i++)
 			u[i] = parent.Genome.Filter == child.Filter ? parent.Unit[parent.Genome.FilterAt + i - child.FilterAt] : Genome.FilterOpen[i - child.FilterAt];
 		if (child.Filter is FilterKind.HighPass && parent.Genome.Filter is null)
 			u[child.FilterAt] = 0;
+		if (child.Time is { } time)
+		{
+			var (mine, theirs) = (child.TimeAt, parent.Genome.TimeAt);
+			var kept = time.Struck ? child.Ops.Length : 0;
+			for (var i = 0; i < kept; i++)
+			{
+				var from = same ? i : Array.FindIndex(parent.Genome.Ops, o => ReferenceEquals(o, child.Ops[i]));
+				u[mine + i] = from < 0 ? time.StartOf(child.Ops[i].Heard) : parent.Unit[theirs + from];
+			}
+			for (var i = kept; mine + i < u.Length; i++)
+				u[mine + i] = parent.Unit[parent.Unit.Length - (u.Length - mine - i)];
+		}
 		return u;
 	}
 }

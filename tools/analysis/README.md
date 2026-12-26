@@ -39,12 +39,19 @@ loudness is from the reference's, which isn't in the cost, since recordings are 
 **Vibrato and tremolo** are measured from the recordings, not searched, and every patch of the fit gets them: where at least
 half of the notes waver at one steady rate, at their middle depth. A player's slow drift doesn't count.
 
+**Envelopes.** Of a struck or plucked target every operator gets a decay of its own, and one `keyDecay` for the heard
+operators and one for the modulators say how much faster high notes die. Of a held one the search finds two attacks, the
+heard operators' and the modulators', so a note can brighten as it starts; but only where the recordings have their
+attacks. Many are cut to start at full level, and then there's nothing to read an attack from: the log says "its attack
+not in the recordings", and the target's own envelope is used as it is.
+
 **What's struck or plucked** (its envelope falls to nothing while it's held) is also fitted, with `--open`, as what rings: a
 short tap driving a bank of resonances (Lunelle's `modes`), each with a ratio, a level and a decay read off the recordings
 and then tuned. The ratios needn't be whole, as a glockenspiel's aren't, and each overtone dies in its own time. These
 patches ring on after the note is let go. They stand beside the operator patches and the better one is chosen, each mode
 charged as an operator is. A struck note's cost is taken at four moments, from the strike to 0.6 s after it, with each
-partial at its true frequency.
+partial at its true frequency, in the search and for the finalists alike. A held note with its attack is judged at five, over
+its first half second.
 
 **Noise** is put to the nearest patches last, with `--open`: a breath or a bow under a held note, a knock (a third of a second
 at most) at the front of a struck one, white, pink, or white through one broad resonance. It's kept where the patch is nearer

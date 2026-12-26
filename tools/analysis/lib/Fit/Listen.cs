@@ -171,16 +171,17 @@ public static class Listen
 			if (n == target.Notes.Length / 2)
 				middleBands = bands;
 			var off = Ear.Centre(tone) - centre;
-			// A struck note is judged as it dies, not by one stretch of it. The SNES stage has its own bands, so there it isn't
-			var bandsOff = target.Struck && !snesStage ? note.Moments(target.MaxHz).Off(Moments.Of(audio[n], rate, target.MaxHz)) : BandsOff(bands, wanted);
+			// A struck note is judged as it dies, and one whose attack is there as it comes in, not by one stretch. The SNES stage has its own bands, so there it isn't
+			var bandsOff = target.Read is { } at && !snesStage ? note.Moments(target.MaxHz, at).Off(Moments.Of(audio[n], rate, target.MaxHz, at)) : BandsOff(bands, wanted);
 			costs[n] += bandsOff / 6 + 2 * Math.Abs(off);
 			bright += off;
 			var db = Fit.Noise.Between(audio[n], rate, f0 / step, rate / 10);
-			// A held note's noise is wanted as much as it's unwanted; a struck one's is in its moments, and there and on the SNES
-			// stage only too much is charged for
-			costs[n] += target.Struck || snesStage ? Fit.Noise.Charge(db, note.NoiseDb)
+			// A held note's noise is wanted as much as it's unwanted. A struck one's is in its moments: a tone that falls fast,
+			// or a bar's own overtone, is off the harmonics without being noise. On the SNES stage only too much is charged for
+			var over = target.Struck && !snesStage ? 0 : Fit.Noise.Charge(db, note.NoiseDb);
+			costs[n] += target.Struck && !snesStage ? 0 : snesStage ? over
 				: Breath.Weight * note.Breath(target.MaxHz).Off(Breath.Of(audio[n], rate, f0 / step, rate / 10, target.MaxHz).Db) / 6;
-			noise = (Math.Max(noise.Db, db), Math.Max(noise.Over, 6 * Fit.Noise.Charge(db, note.NoiseDb)));
+			noise = (Math.Max(noise.Db, db), Math.Max(noise.Over, 6 * over));
 			own[n] = Level(audio[n], rate);
 			loud[n] = own[n] - Level(note.Audio, note.Rate);
 			var a = Envelope(audio[n], rate, 1.0, note.Tone.F0);
