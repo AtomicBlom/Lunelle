@@ -27,11 +27,54 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 	/// <summary>The ratios a gene may take: half and whole multiples, as the YM2612's MUL.</summary>
 	public static readonly double[] Ratios = [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
-	/// <summary>The numbers searched: each operator's level, then each feedback amount, all in 0–1.</summary>
 	/// <summary>Whether an operator sits at half the note, so the tone repeats every two of its periods.</summary>
 	public bool HasHalf => Ops.Any(o => o.Ratio % 1 != 0);
 
-	public int Dims => Ops.Length + Ops.Count(o => o.Feedback);
+	/// <summary>
+	/// The note its levels are for, where it follows the keyboard: a target of several pitches gives its middle one, and
+	/// then the numbers have two more, how far the modulators' levels and the upper heard operators' change an octave. Null,
+	/// one set of levels serves every note.
+	/// </summary>
+	public double? Pivot { get; init; }
+
+	/// <summary>The numbers searched, all in 0–1: each operator's level, then each feedback amount, then what follows the keyboard.</summary>
+	public int Dims => Numbered + (Pivot is null ? 0 : 2);
+
+	private int Numbered => Ops.Length + Ops.Count(o => o.Feedback);
+
+	/// <summary>Decibels an octave from 0–1: −18 to +6.</summary>
+	public static double KeyLevel(double u) => Math.Round(-18 + 24 * u, 1);
+
+	/// <summary>Where <see cref="KeyLevel"/> is 0: a level the same on every note.</summary>
+	public const double KeyLevelNone = 0.75;
+
+	/// <summary>
+	/// How each operator's level follows the keyboard, in decibels an octave: one number for every modulator, and one for the
+	/// heard operators over the lowest, which holds still, so the patch's loudness does too.
+	/// </summary>
+	public double[] KeyLevels(ReadOnlySpan<double> u)
+	{
+		var keys = new double[Ops.Length];
+		if (Pivot is null)
+			return keys;
+		var lowest = Ops.Where(o => o.Heard).Min(o => o.Ratio);
+		for (var i = 0; i < keys.Length; i++)
+			keys[i] = !Ops[i].Heard ? KeyLevel(u[Numbered]) : Ops[i].Ratio > lowest ? KeyLevel(u[Numbered + 1]) : 0;
+		return keys;
+	}
+
+	/// <summary>The levels at a note, from those at the pivot.</summary>
+	public double[] LevelsAt(double midi, double[] levels, double[] keys) => Pivot is not { } pivot ? levels
+		: [.. levels.Select((l, i) => keys[i] == 0 ? l : l * Math.Pow(10, keys[i] * (midi - pivot) / 12 / 20))];
+
+	/// <summary>What follows the keyboard, in words.</summary>
+	public string KeysText(ReadOnlySpan<double> u)
+	{
+		var keys = KeyLevels(u);
+		var parts = Enumerable.Range(0, Ops.Length).Where(i => keys[i] != 0).GroupBy(i => (Ops[i].Heard, keys[i]))
+			.Select(g => string.Create(CultureInfo.InvariantCulture, $"{(g.Key.Heard ? "upper" : "modulators")} {g.Key.Item2:+0.#;−0.#}"));
+		return string.Join(", ", parts) is { Length: > 0 } text ? $" ({text} dB an octave)" : "";
+	}
 
 	/// <summary>Levels from 0–1: −48 dB to 0 dB, and exactly 0 at the bottom (an operator the search turned off).</summary>
 	public static double Level(double u) => u < 0.02 ? 0 : Math.Pow(10, -48 * (1 - u) / 20);
@@ -98,6 +141,9 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 	public JsonObject ToPatch(ReadOnlySpan<double> u, string about, string heardEnvelope, string modulatorEnvelope)
 	{
 		var (levels, fb) = Numbers(u);
+		// Lunelle counts from middle C
+		var keys = KeyLevels(u);
+		levels = LevelsAt(60, levels, keys);
 		var ops = new JsonArray();
 		var outs = new JsonArray();
 		for (var i = 0; i < Ops.Length; i++)
@@ -106,9 +152,11 @@ public sealed record Genome(OpGene[] Ops, (int From, int To)[] Edges, bool Struc
 			if (Ops[i].Ratio != 1)
 				o["ratio"] = Ops[i].Ratio;
 			o["envelope"] = Ops[i].Heard ? heardEnvelope : modulatorEnvelope;
-			o["level"] = Math.Round(Math.Max(levels[i], 1e-5), 5);
+			o["level"] = Math.Round(Math.Max(levels[i], 1e-5), levels[i] < 0.01 ? 7 : 5);
 			if (fb[i] > 0)
 				o["feedback"] = Math.Round(fb[i], 4);
+			if (keys[i] != 0)
+				o["keyLevel"] = keys[i];
 			var mods = Edges.Where(e => e.To == i).Select(e => (JsonNode)new JsonObject { ["op"] = $"op{e.From + 1}", ["index"] = Math.Round(Index, 4) }).ToArray();
 			if (mods.Length > 0)
 				o["modulatedBy"] = new JsonArray(mods);
@@ -261,6 +309,9 @@ public static class Mutations
 			if (child.Ops[i].Feedback)
 				u[fAt++] = same && pf.TryGetValue(i, out var f) ? f : 0.3;
 		}
+		if (child.Pivot is not null)
+			for (var i = 0; i < 2; i++)
+				u[fAt + i] = parent.Genome.Pivot is null ? Genome.KeyLevelNone : parent.Unit[at + i];
 		return u;
 	}
 }

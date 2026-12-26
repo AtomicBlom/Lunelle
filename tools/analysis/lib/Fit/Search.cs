@@ -6,9 +6,31 @@ namespace Analysis.Fit;
 public sealed record Scored(Genome Genome, double[] Unit, double Cost, double BrightnessOff, double OddShare);
 
 /// <summary>
+/// How evenly a patch plays over the keyboard. Levels that follow it can make one end far louder than the other, which no
+/// note's own bands show, being against its loudest. It's the patch's own evenness, not the reference's loudness, since
+/// recordings are often levelled and a struck one is quieter the sooner it dies.
+/// </summary>
+public static class Evenness
+{
+	/// <summary>Within this many dB of its mean, a note is as loud as the rest.</summary>
+	public const double Free = 3;
+
+	/// <summary>The furthest note from the mean, over what's free, 6 dB being 1.</summary>
+	public static double Charge(ReadOnlySpan<double> db)
+	{
+		double mean = 0, furthest = 0;
+		foreach (var v in db)
+			mean += v / db.Length;
+		foreach (var v in db)
+			furthest = Math.Max(furthest, Math.Abs(v - mean));
+		return Math.Max(0, furthest - Free) / 6;
+	}
+}
+
+/// <summary>
 /// The sustained judge, on the fast path: at each of the target's notes, the steady tone's ERB band levels (masked) as
 /// the RMS of their difference in dB (6 dB counting 1), and its brightness, the difference of centres in ERB (half a
-/// band counting 1 alongside it). With the SNES stage, the tone is heard through it first.
+/// band counting 1 alongside it). What it would leave between its harmonics, more than the reference has, is charged for (<see cref="Noise"/>). With the SNES stage, the tone is heard through it first.
 /// </summary>
 public sealed class Judge(Target target, bool snesStage = false)
 {
@@ -19,17 +41,20 @@ public sealed class Judge(Target target, bool snesStage = false)
 	public (double Cost, double BrightnessOff, double OddShare) Score(Genome g, double[] u)
 	{
 		var (levels, fb) = g.Numbers(u);
+		var keys = g.KeyLevels(u);
 		if (!g.Ops.Where((o, i) => o.Heard && levels[i] > 0).Any())
 			return (100, 0, 0);
 		double cost = 0, bright = 0, odd = 0;
+		Span<double> loud = stackalloc double[target.Notes.Length];
 		for (var i = 0; i < target.Notes.Length; i++)
 		{
 			var note = target.Notes[i];
 			// Exactly the reference's harmonics, placed at its pitch: the period is snapped, the comparison is not
-			var raw = FastPath.Tone(g, levels, fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
+			var raw = FastPath.Tone(g, g.LevelsAt(note.Midi, levels, keys), fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
 			var tone = raw with { F0 = note.Tone.F0 / raw.Step };
 			if (tone.Power.Skip(1).Sum() <= 1e-20)
 				return (100, 0, 0);
+			loud[i] = 10 * Math.Log10(raw.Power.Sum() * raw.F0 * raw.F0);
 			if (_staged is not null)
 			{
 				cost += _staged[i].Overshoot(tone);
@@ -51,12 +76,12 @@ public sealed class Judge(Target target, bool snesStage = false)
 			}
 			var rms = counted > 0 ? Math.Sqrt(sq / counted) : 0;
 			var off = Ear.Centre(tone) - centre;
-			cost += rms / 6 + Math.Abs(off) * 2;
+			cost += rms / 6 + Math.Abs(off) * 2 + Noise.Charge(raw.NoiseDb, note.NoiseDb);
 			bright += off;
 			odd += Ear.OddShare(tone);
 		}
 		var n = target.Notes.Length;
-		return (cost / n, bright / n, odd / n);
+		return (cost / n + (g.Pivot is null ? 0 : Evenness.Charge(loud)), bright / n, odd / n);
 	}
 }
 

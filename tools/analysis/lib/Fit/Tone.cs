@@ -7,6 +7,10 @@ namespace Analysis.Fit;
 /// and the power is at half-harmonic steps, the note's harmonic k at index 2k, its subharmonics between.</remarks>
 public sealed record Harmonics(double F0, double[] Power, int Step = 1)
 {
+	/// <summary>What the fast path expects between the harmonics, in dB against the tone (<see cref="Noise"/>): it computes one
+	/// period, which has nothing between them.</summary>
+	public double NoiseDb { get; init; } = double.NegativeInfinity;
+
 	/// <summary>The harmonics a played note's steady part holds, measured from audio: each harmonic's power summed
 	/// within half a harmonic of it, over a Hann window of whole periods' length or more.</summary>
 	public static Harmonics FromAudio(ReadOnlySpan<double> x, int rate, double f0, int from, int maxHarmonic, double maxHz)
@@ -65,6 +69,11 @@ public static class FastPath
 		var f0 = (double)Rate / period;
 		maxHarmonic *= step;
 		var heard = new double[period];
+		var unsettled = new double[period];
+		// The share of each operator's output that is noise: where its phase moves more than half a turn a sample, what comes
+		// out is an alias, and a modulator hands its share on by how deep it bends
+		var noise = new double[ops];
+		double noisePower = 0, tonePower = 0;
 		var mods = new List<int>[ops];
 		for (var i = 0; i < ops; i++)
 			mods[i] = [];
@@ -75,7 +84,7 @@ public static class FastPath
 			var dt = g.Ops[i].Ratio / notePeriod;
 			var fb = feedback[i] * 0.5;
 			var level = levels[i];
-			double y1 = 0, y2 = 0;
+			double y1 = 0, y2 = 0, before = 0, past = 0;
 			var baseAt = i * total;
 			var mi = mods[i];
 			for (var s = 0; s < total; s++)
@@ -84,14 +93,34 @@ public static class FastPath
 				for (var j = 0; j < mi.Count; j++)
 					m += o[mi[j] * total + s];
 				var phase = 2 * Math.PI * (dt * s) + Genome.Index * m + fb * (y1 + y2);
+				if (s >= warm * period)
+					past += Math.Clamp((Math.Abs(phase - before) - 0.8 * Math.PI) / (0.4 * Math.PI), 0, 1);
+				before = phase;
 				var y = Math.Sin(phase) * level;
 				y2 = y1;
 				y1 = y;
 				o[baseAt + s] = y;
 			}
+			noise[i] = past / period;
+			for (var j = 0; j < mi.Count; j++)
+				noise[i] += Genome.Index * Genome.Index * levels[mi[j]] * levels[mi[j]] / 2 * noise[mi[j]];
+			noise[i] = Math.Min(1, noise[i]);
 			if (g.Ops[i].Heard)
+			{
+				noisePower += noise[i] * level * level / 2;
 				for (var s = 0; s < period; s++)
-					heard[s] += o[baseAt + warm * period + s];
+				{
+					var at = baseAt + warm * period + s;
+					heard[s] += o[at];
+					unsettled[s] += o[at] - o[at - period];
+				}
+			}
+		}
+		// Feedback deep enough never repeats: the last period differs from the one before it
+		for (var s = 0; s < period; s++)
+		{
+			tonePower += heard[s] * heard[s] / period;
+			noisePower += unsettled[s] * unsettled[s] / 2 / period;
 		}
 		// The DFT of one period, only at the harmonics wanted: harmonic k is bin k, read from a cosine table of the period
 		var count = Math.Min(maxHarmonic, Math.Min(period / 2 - 1, (int)(maxHz / f0)));
@@ -111,7 +140,7 @@ public static class FastPath
 			}
 			power[k] = re * re + im * im;
 		}
-		return new Harmonics(f0, power, step);
+		return new Harmonics(f0, power, step) { NoiseDb = 10 * Math.Log10((noisePower + 1e-30) / (Math.Max(tonePower - noisePower, 0.01 * tonePower) + 1e-30)) };
 	}
 
 	[ThreadStatic] private static Dictionary<int, double[]>? _tables;

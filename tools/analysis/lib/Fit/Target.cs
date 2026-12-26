@@ -17,12 +17,16 @@ public sealed class TargetNote
 
 	public double[] Bands { get; private set; } = [];
 	public double Centre { get; private set; }
+
+	/// <summary>What's between its harmonics, in dB against them (<see cref="Noise"/>): breath, bow, room.</summary>
+	public double NoiseDb { get; private set; }
 	public int Period { get; private set; }
 
 	public void Prepare()
 	{
 		Bands = Ear.BandLevels(Tone);
 		Centre = Ear.Centre(Tone);
+		NoiseDb = Noise.Between(Audio, Rate, Pitch.Hz(Midi), Rate / 10, tune: true);
 		Period = FastPath.Snap(Tone.F0).Period;
 	}
 

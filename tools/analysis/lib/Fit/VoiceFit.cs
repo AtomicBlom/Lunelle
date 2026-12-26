@@ -85,6 +85,10 @@ public static class VoiceFit
 	{
 		var (prior, open) = (options.Prior, options.Open);
 		// The start: each algorithm with ratios drawn from the prior (or 1s and small multiples), and the prior's voices
+		// A target of more than one pitch: the patch may follow the keyboard, its levels searched at the middle note
+		double? pivot = target.Notes.Select(n => Math.Round(n.Midi)).Distinct().Count() > 1 ? target.Notes[target.Notes.Length / 2].Midi : null;
+		Candidate Start(Genome g, double[] unit) =>
+			new(g with { Pivot = pivot }, pivot is null ? unit : [.. unit, Genome.KeyLevelNone, Genome.KeyLevelNone], double.PositiveInfinity);
 		var rng = new Random(options.Seed);
 		var start = new List<Candidate>();
 		for (var alg = 0; alg < 8; alg++)
@@ -94,12 +98,12 @@ public static class VoiceFit
 					prior?.SampleRatio(rng, Genome.Algorithm(alg, [1, 1, 1, 1]).Ops[i].Heard) ?? (k == 0 ? 1 : Genome.Ratios[rng.Next(1, 6)]))]);
 				if (open)
 					g = g with { StructureLocked = false };
-				start.Add(new Candidate(g, [.. Enumerable.Repeat(0.6, g.Dims)], double.PositiveInfinity));
+				start.Add(Start(g, [.. Enumerable.Repeat(0.6, g.Dims)]));
 			}
 		if (prior is not null)
 			foreach (var (name, genome, unit) in prior.Voices)
 				if (open || genome.Ops.Length == 4)
-					start.Add(new Candidate(genome with { StructureLocked = !open, Name = name }, unit, double.PositiveInfinity));
+					start.Add(Start(genome with { StructureLocked = !open, Name = name }, unit));
 		start = [.. start.GroupBy(c => c.Genome.Key).Select(g => g.First())];
 		log.WriteLine($"{start.Count} genomes to start from, {(open ? "structure open" : "the YM2612's structures")}{(prior is null ? "" : ", with the prior")}");
 
