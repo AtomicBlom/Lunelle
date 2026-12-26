@@ -21,7 +21,9 @@ public static class Sources
 
 	/// <param name="kind">"pitched", "drum", or "auto" to judge it by its name, its loop, and whether it has a steady pitch.</param>
 	/// <param name="notes">The MIDI notes to fit a sample at, or null for its own range.</param>
-	public static Source Open(string reference, string kind = "auto", double[]? notes = null)
+	/// <param name="snesStage">Play a sample as a SNES does, so a fit through its stage hears both alike. A recording or a target file is taken as already heard from one.</param>
+	/// <param name="sampleRate">The rate the sample behind a recording was played at, in hertz.</param>
+	public static Source Open(string reference, string kind = "auto", double[]? notes = null, bool snesStage = false, double? sampleRate = null)
 	{
 		if (kind is not ("auto" or "pitched" or "drum"))
 			throw new ArgumentException($"--kind is auto, pitched or drum, not {kind}");
@@ -37,7 +39,7 @@ public static class Sources
 			var (zones, envelope) = Sf2.Instrument(File.ReadAllBytes(file), wanted);
 			var first = zones[0];
 			var pitched = kind == "pitched" || kind == "auto" && !NamesADrum(wanted) && zones.Any(z => z.Looped);
-			return pitched ? new Source(FromZones(wanted, zones, envelope, notes), null) : new Source(null, new Reference(wanted, first.Samples, first.Rate));
+			return pitched ? new Source(FromZones(wanted, zones, envelope, notes, snesStage), null) : new Source(null, new Reference(wanted, first.Samples, first.Rate));
 		}
 
 		var name = Path.GetFileNameWithoutExtension(reference);
@@ -48,9 +50,9 @@ public static class Sources
 			if (Wav.Loop(data) is { } loop && Pitch.LoopPeriod(samples.AsSpan(loop.Start..loop.End)) is { } period)
 			{
 				var root = Pitch.Midi(rate / period);
-				return new Source(FromZones(name, [new SampleZone(name, samples, rate, root, loop.Start, loop.End)], "adsr 0.002 0 1 0.02", notes), null);
+				return new Source(FromZones(name, [new SampleZone(name, samples, rate, root, loop.Start, loop.End)], "adsr 0.002 0 1 0.02", notes, snesStage), null);
 			}
-			if (FromRecording(name, samples, rate, kind == "auto") is { } recorded)
+			if (FromRecording(name, samples, rate, kind == "auto", sampleRate) is { } recorded)
 				return new Source(recorded, null);
 			if (kind == "pitched")
 				throw new InvalidDataException($"{reference} has no steady pitch: fit it as a drum");
@@ -65,7 +67,7 @@ public static class Sources
 	/// A sampled voice: each note played as a sampler does, its zone's sample at the speed that note takes, looped, under the
 	/// envelope. Without <paramref name="notes"/>, up to four spread over the zones, or a lone zone's root and the octaves by it.
 	/// </summary>
-	public static Target FromZones(string name, IReadOnlyList<SampleZone> zones, string envelope, double[]? notes = null)
+	public static Target FromZones(string name, IReadOnlyList<SampleZone> zones, string envelope, double[]? notes = null, bool snesStage = false)
 	{
 		zones = [.. zones.OrderBy(z => z.LowKey)];
 		if (notes is null)
@@ -80,7 +82,9 @@ public static class Sources
 		foreach (var midi in notes.Distinct().Order())
 		{
 			var zone = zones.FirstOrDefault(z => midi >= z.LowKey && midi < z.HighKey + 1) ?? zones.MinBy(z => Math.Abs(z.RootMidi - midi))!;
-			if (TargetNote.From(Play(zone, midi, shape, Hold, 1.0), Rate, midi, MaxHz) is { } note)
+			var sampleRate = Math.Pow(2, (midi - zone.RootMidi) / 12) * zone.Rate;
+			var rate = snesStage ? SnesStage.Rate : Rate;
+			if (TargetNote.From(Play(zone, sampleRate, shape, Hold, 1.0, snesStage), rate, midi, MaxHz, sampleRate) is { } note)
 				list.Add(note);
 		}
 		if (list.Count == 0)
@@ -100,10 +104,10 @@ public static class Sources
 		};
 	}
 
-	/// <summary>A zone at a note, by cubic interpolation.</summary>
-	private static double[] Play(SampleZone zone, double midi, SampleEnvelope envelope, double hold, double seconds)
+	/// <summary>A zone with its frames passing at a rate, by cubic interpolation, or as a SNES plays it (at its own rate).</summary>
+	private static double[] Play(SampleZone zone, double sampleRate, SampleEnvelope envelope, double hold, double seconds, bool snesStage)
 	{
-		var step = Math.Pow(2, (midi - zone.RootMidi) / 12) * zone.Rate / Rate;
+		var step = sampleRate / Rate;
 		var x = zone.Samples;
 		double At(long i)
 		{
@@ -111,6 +115,8 @@ public static class Sources
 				i = zone.LoopStart + (i - zone.LoopStart) % (zone.LoopEnd - zone.LoopStart);
 			return i >= 0 && i < x.Length ? x[i] : 0;
 		}
+		if (snesStage)
+			return [.. SnesStage.Play(At, sampleRate, (int)(seconds * SnesStage.Rate)).Select((v, n) => v * envelope.At(n / (double)SnesStage.Rate, hold))];
 		var y = new double[(int)(seconds * Rate)];
 		for (var n = 0; n < y.Length; n++)
 		{
@@ -126,7 +132,7 @@ public static class Sources
 
 	/// <summary>A recording of one note: at the pitch it holds, its envelope drawn from its level. Null where it has no steady
 	/// pitch, or (<paramref name="dropDrums"/>) where it dies away as quickly as a drum does.</summary>
-	public static Target? FromRecording(string name, double[] samples, int rate, bool dropDrums = false)
+	public static Target? FromRecording(string name, double[] samples, int rate, bool dropDrums = false, double? sampleRate = null)
 	{
 		var x = Dsp.Resample(samples, rate, Rate);
 		var top = x.Length == 0 ? 0 : x.Max(Math.Abs);
@@ -147,7 +153,7 @@ public static class Sources
 		var held = Array.FindLastIndex(db, v => v > loud - 40) + 1;
 		var hold = Math.Min(1.0, held / 100.0);
 		var envelope = EnvelopeOf(db.AsSpan(0, held), peak);
-		var note = TargetNote.From(x[..Math.Min(x.Length, Rate)], Rate, Pitch.Midi(Rate / period), MaxHz);
+		var note = TargetNote.From(x[..Math.Min(x.Length, Rate)], Rate, Pitch.Midi(Rate / period), MaxHz, sampleRate);
 		return note is null ? null : new Target
 		{
 			Name = name,

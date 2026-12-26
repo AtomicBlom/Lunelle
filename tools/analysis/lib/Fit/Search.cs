@@ -8,10 +8,12 @@ public sealed record Scored(Genome Genome, double[] Unit, double Cost, double Br
 /// <summary>
 /// The sustained judge, on the fast path: at each of the target's notes, the steady tone's ERB band levels (masked) as
 /// the RMS of their difference in dB (6 dB counting 1), and its brightness, the difference of centres in ERB (half a
-/// band counting 1 alongside it).
+/// band counting 1 alongside it). With the SNES stage, the tone is heard through it first.
 /// </summary>
-public sealed class Judge(Target target)
+public sealed class Judge(Target target, bool snesStage = false)
 {
+	private readonly StagedNote[]? _staged = snesStage ? [.. target.Notes.Select(n => new StagedNote(n))] : null;
+
 	public Target Target => target;
 
 	public (double Cost, double BrightnessOff, double OddShare) Score(Genome g, double[] u)
@@ -20,26 +22,35 @@ public sealed class Judge(Target target)
 		if (!g.Ops.Where((o, i) => o.Heard && levels[i] > 0).Any())
 			return (100, 0, 0);
 		double cost = 0, bright = 0, odd = 0;
-		foreach (var note in target.Notes)
+		for (var i = 0; i < target.Notes.Length; i++)
 		{
+			var note = target.Notes[i];
 			// Exactly the reference's harmonics, placed at its pitch: the period is snapped, the comparison is not
-			var raw = FastPath.Tone(g, levels, fb, note.Period, note.Tone.Power.Length - 1, double.MaxValue);
+			var raw = FastPath.Tone(g, levels, fb, note.Period * (_staged?[i].Slower ?? 1), _staged?[i].Needed ?? note.Tone.Power.Length - 1, double.MaxValue);
 			var tone = raw with { F0 = note.Tone.F0 / raw.Step };
 			if (tone.Power.Skip(1).Sum() <= 1e-20)
 				return (100, 0, 0);
+			if (_staged is not null)
+			{
+				cost += _staged[i].Overshoot(tone);
+				tone = _staged[i].Through(tone);
+				if (tone.Power.Skip(1).Sum() <= 1e-20)
+					return (100, 0, 0);
+			}
 			var bands = Ear.BandLevels(tone);
+			var (wanted, centre) = _staged is null ? (note.Bands, note.Centre) : (_staged[i].Bands, _staged[i].Centre);
 			double sq = 0;
 			var counted = 0;
 			for (var b = 0; b < Ear.Bands; b++)
 			{
-				if (bands[b] <= -50 && note.Bands[b] <= -50)
+				if (bands[b] <= -50 && wanted[b] <= -50)
 					continue;
-				var d = bands[b] - note.Bands[b];
+				var d = bands[b] - wanted[b];
 				sq += d * d;
 				counted++;
 			}
 			var rms = counted > 0 ? Math.Sqrt(sq / counted) : 0;
-			var off = Ear.Centre(tone) - note.Centre;
+			var off = Ear.Centre(tone) - centre;
 			cost += rms / 6 + Math.Abs(off) * 2;
 			bright += off;
 			odd += Ear.OddShare(tone);
@@ -93,9 +104,12 @@ public sealed class Search(Judge judge, Prior? prior, int seed, bool openStructu
 
 	private long _evals;
 
+	// The same on every run, as a string's own hash code isn't (FNV-1a)
+	private static int Seed(string of) => unchecked((int)of.Aggregate(2166136261u, (h, c) => (h ^ c) * 16777619u));
+
 	private Candidate Fit(Candidate c, int budget, int stream)
 	{
-		var rng = new Random(HashCode.Combine(seed, c.Genome.Key, budget, stream));
+		var rng = new Random(Seed($"{seed} {c.Genome.Key} {budget} {stream}"));
 		double Cost(double[] u)
 		{
 			Interlocked.Increment(ref _evals);

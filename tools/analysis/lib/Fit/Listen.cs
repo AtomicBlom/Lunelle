@@ -12,6 +12,12 @@ namespace Analysis.Fit;
 /// words, the fast path's cost (NaN where it had none), and its brightness against the target's from Lunelle.</summary>
 public sealed record Heard(string Label, string Structure, double FastCost, JsonObject Patch, double[][] Audio, double FullCost, double EnvelopeErrorDb, double BrightnessOff, double[] Bands)
 {
+	/// <summary>The rate of <see cref="Audio"/>.</summary>
+	public int Rate { get; init; } = Listen.Rate;
+
+	/// <summary>The patch as it is, where <see cref="Audio"/> is it through a stage.</summary>
+	public double[][]? Clean { get; init; }
+
 	public int Operators => Patch["operators"]!.AsArray().Count;
 
 	/// <summary>One harmonic wave, not operators.</summary>
@@ -54,14 +60,17 @@ public static class Listen
 		return [.. db.Select(v => Math.Max(v - max, -60))];
 	}
 
-	public static Heard Hear(string label, Scored s, Target target) =>
+	public static Heard Hear(string label, Scored s, Target target, bool snesStage = false) =>
 		Hear(label, s.Genome.ToPatch(s.Unit, $"{target.About}: {s.Genome}", target.HeardEnvelope, target.ModulatorEnvelope),
-			s.Genome.ToString(), s.Cost, s.Genome.HasHalf ? 2 : 1, target);
+			s.Genome.ToString(), s.Cost, s.Genome.HasHalf ? 2 : 1, target, snesStage);
 
-	/// <summary>Any patch, judged as a genome's is: <paramref name="step"/> 2 where it repeats every two of the note's periods.</summary>
-	public static Heard Hear(string label, JsonObject patch, string structure, double fastCost, int step, Target target)
+	/// <summary>Any patch, judged as a genome's is: <paramref name="step"/> 2 where it repeats every two of the note's periods.
+	/// With <paramref name="snesStage"/>, it's judged as a SNES would play it.</summary>
+	public static Heard Hear(string label, JsonObject patch, string structure, double fastCost, int step, Target target, bool snesStage = false)
 	{
 		var audio = new double[target.Notes.Length][];
+		var clean = snesStage ? new double[target.Notes.Length][] : null;
+		var rate = snesStage ? SnesStage.Rate : Rate;
 		double cost = 0, env = 0, bright = 0;
 		double[] middleBands = [];
 		for (var n = 0; n < target.Notes.Length; n++)
@@ -69,7 +78,21 @@ public static class Listen
 			var note = target.Notes[n];
 			audio[n] = Render(patch, note.Midi, target.HoldSeconds, 1.0);
 			var f0 = 440 * Math.Pow(2, (note.Midi - 69) / 12);
-			var tone = Harmonics.FromAudio(audio[n], Rate, f0 / step, Rate / 10, (note.Tone.Power.Length - 1) * step, double.MaxValue) with { F0 = note.Tone.F0 / step, Step = step };
+			Harmonics ToneOf(double[] x, int at) => Harmonics.FromAudio(x, at, f0 / step, at / 10, (note.Tone.Power.Length - 1) * step, double.MaxValue) with { F0 = note.Tone.F0 / step, Step = step };
+			StagedNote? staged = null;
+			if (clean is not null)
+			{
+				clean[n] = audio[n];
+				staged = new StagedNote(note);
+				cost += staged.Overshoot(ToneOf(clean[n], Rate));
+				var slower = staged.Slower;
+				var given = slower == 1 ? clean[n]
+					: Render(Slowed(patch, slower), note.Midi - 12 * Math.Log2(slower), target.HoldSeconds * slower, slower);
+				audio[n] = SnesStage.Through(given, Rate * slower, note.SampleRate!.Value);
+			}
+			var tone = ToneOf(audio[n], rate);
+			tone = staged?.Heard(tone) ?? tone;
+			var (wanted, centre) = staged is null ? (note.Bands, note.Centre) : (staged.Bands, staged.Centre);
 			var bands = Ear.BandLevels(tone);
 			if (n == target.Notes.Length / 2)
 				middleBands = bands;
@@ -77,15 +100,15 @@ public static class Listen
 			var counted = 0;
 			for (var b = 0; b < Ear.Bands; b++)
 			{
-				if (bands[b] <= -50 && note.Bands[b] <= -50)
+				if (bands[b] <= -50 && wanted[b] <= -50)
 					continue;
-				sq += (bands[b] - note.Bands[b]) * (bands[b] - note.Bands[b]);
+				sq += (bands[b] - wanted[b]) * (bands[b] - wanted[b]);
 				counted++;
 			}
-			var off = Ear.Centre(tone) - note.Centre;
+			var off = Ear.Centre(tone) - centre;
 			cost += (counted > 0 ? Math.Sqrt(sq / counted) : 0) / 6 + 2 * Math.Abs(off);
 			bright += off;
-			var a = Envelope(audio[n], Rate, 1.0, note.Tone.F0);
+			var a = Envelope(audio[n], rate, 1.0, note.Tone.F0);
 			var r = Envelope(note.Audio, note.Rate, 1.0, note.Tone.F0);
 			double e = 0;
 			var m = 0;
@@ -98,7 +121,22 @@ public static class Listen
 			env += m > 0 ? Math.Sqrt(e / m) : 0;
 		}
 		var n0 = target.Notes.Length;
-		return new Heard(label, structure, fastCost, patch, audio, cost / n0, env / n0, bright / n0, middleBands);
+		return new Heard(label, structure, fastCost, patch, audio, cost / n0, env / n0, bright / n0, middleBands) { Rate = rate, Clean = clean };
+	}
+
+	// A patch with its operators' envelopes so many times longer, to be played back as many times faster
+	private static JsonObject Slowed(JsonObject patch, int times)
+	{
+		var slow = patch.DeepClone().AsObject();
+		foreach (var op in slow["operators"]!.AsArray())
+			if ((string?)op!["envelope"] is { } envelope && envelope.Split(' ') is ["adsr", ..] words)
+			{
+				for (var i = 1; i < words.Length; i++)
+					if (i is 1 or 2 or 4 || words[i - 1] == "fall")
+						words[i] = (double.Parse(words[i], CultureInfo.InvariantCulture) * times).ToString("0.######", CultureInfo.InvariantCulture);
+				op["envelope"] = string.Join(' ', words);
+			}
+		return slow;
 	}
 
 	private static void WriteWav(string path, double[] x, int rate)
@@ -136,7 +174,11 @@ public static class Listen
 		{
 			File.WriteAllText(Path.Combine(patches, $"{h.Label}.patch.json"), h.Patch.ToJsonString(indented));
 			for (var n = 0; n < h.Audio.Length; n++)
-				WriteWav(Path.Combine(wav, $"{h.Label}-{n}.wav"), h.Audio[n], Rate);
+				{
+					WriteWav(Path.Combine(wav, $"{h.Label}-{n}.wav"), h.Audio[n], h.Rate);
+					if (h.Clean is { } clean)
+						WriteWav(Path.Combine(wav, $"{h.Label}-{n}-clean.wav"), clean[n], Rate);
+				}
 		}
 		var sb = new StringBuilder();
 		sb.Append("<!DOCTYPE html><meta charset='utf-8'><title>Fit: ").Append(WebUtility.HtmlEncode(target.Name)).Append("</title>");
@@ -144,7 +186,8 @@ public static class Listen
 		sb.Append("<h1>").Append(WebUtility.HtmlEncode(target.Name)).Append("</h1><p>").Append(WebUtility.HtmlEncode(summary)).Append("</p>");
 		sb.Append("<p>Envelope: <code>").Append(target.HeardEnvelope).Append("</code>. Cost: band error (6 dB = 1) plus brightness (half an ERB = 1), averaged over the notes; ")
 			.Append("<b>fast</b> from the one-period path, <b>Lunelle</b> from rendering the patch, <b>weighed</b> with what the choice charges (a little for each operator, a lot for a harmonic wave, whose numbers can't be turned by ear). Envelope error is the level's RMS difference in dB over the first second. ")
-			.Append("The graph is the middle note's ERB bands, reference grey, patch green.</p>");
+			.Append("The graph is the middle note's ERB bands, reference grey, patch green.")
+			.Append(heard.Any(h => h.Clean is not null) ? " Each patch is judged as a SNES would play it, the upper player and the graph; the lower player is the patch itself, which is what's saved." : "").Append("</p>");
 		sb.Append("<table><tr><th>patch</th><th>structure</th><th class=n>fast</th><th class=n>Lunelle</th><th class=n>weighed</th><th class=n>env dB</th><th class=n>bright</th><th>bands</th>");
 		foreach (var note in target.Notes)
 			sb.Append("<th>").Append(Name(note.Midi)).Append("</th>");
@@ -158,7 +201,7 @@ public static class Listen
 			sb.Append(CultureInfo.InvariantCulture, $"<tr{(h == chosen ? " class=chosen" : "")}><td><a href='patches/{h.Label}.patch.json'>{h.Label}</a>{(h == chosen ? " <b>chosen</b>" : h.Harmonic ? " (fallback)" : "")}</td><td><code>{WebUtility.HtmlEncode(h.Structure)}</code></td>");
 			sb.Append(CultureInfo.InvariantCulture, $"<td class=n>{(double.IsNaN(h.FastCost) ? "–" : h.FastCost.ToString("0.000", CultureInfo.InvariantCulture))}</td><td class=n>{h.FullCost:0.000}</td><td class=n>{(weighed is null ? "–" : weighed(h).ToString("0.000", CultureInfo.InvariantCulture))}</td><td class=n>{h.EnvelopeErrorDb:0.0}</td><td class=n>{h.BrightnessOff:+0.00;-0.00}</td><td>{Bars(middle, h.Bands)}</td>");
 			for (var n = 0; n < h.Audio.Length; n++)
-				sb.Append($"<td><audio controls preload=none src='wav/{h.Label}-{n}.wav'></audio></td>");
+				sb.Append($"<td><audio controls preload=none src='wav/{h.Label}-{n}.wav'></audio>{(h.Clean is null ? "" : $"<br><audio controls preload=none src='wav/{h.Label}-{n}-clean.wav'></audio>")}</td>");
 			sb.Append("</tr>");
 		}
 		sb.Append("</table>");
