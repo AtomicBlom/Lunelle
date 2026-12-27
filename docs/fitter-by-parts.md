@@ -54,6 +54,11 @@ Measure each part, write it as operators, and look at (or measure) that part alo
 6. **What rings between the harmonics.** A plucked section's bodies and room ring on through the whole note at tones that
    aren't the note's. The harmonics can be within 5 dB from then on and the copy still be turned down, with this dying 11 to 35 dB too
    soon after 160 ms. Fixed modes rung by the plucks, and noise through short wide modes dying as slowly as the room.
+7. **Strings nobody plucked.** Instruments with open strings ring them in sympathy: here at 392 and 786 Hz, a violin's open
+   G's second and fourth harmonics, for 2 to 4 s against the note's 0.4 to 0.8. Quiet (46 dB down at 350 ms), but they
+   outlast the note and beat with it. They show as the pitch swinging fast and steadily through the tail where the copy's
+   lies flat, a graph to read before any level. The matrix pencil over the tail alone (0.35 to 0.65 s) gives each one's
+   pitch and decay. They stay at the same frequencies whatever is played, so they are `fixed` modes.
 
 **Bowed and blown**
 1. The mean level of each harmonic over the whole note, not at one moment.
