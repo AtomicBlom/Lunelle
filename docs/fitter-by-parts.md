@@ -49,7 +49,11 @@ Measure each part, write it as operators, and look at (or measure) that part alo
    then a linear problem: matching pursuit over the tones and the possible moments. Three seconds for 86 modes and four
    plucks, against one that was guessed by hand from the graphs and turned down. Two things it needs: each moment weighed by
    how loud the band is about then, or the quiet players and the tail are ignored; and the ramp itself taken off again (the
-   `level` heard at minus the modes' lean), or it thumps.
+   `level` heard at minus the modes' lean), or it thumps. Taken off by a bare `level` it clicks when let go, so by a
+   short dull mode (600 Hz, 5 ms) in the same bank.
+6. **What rings between the harmonics.** A plucked section's bodies and room ring on through the whole note at tones that
+   aren't the note's. Every harmonic can be within 3 dB and the copy still be turned down, with this dying 11 to 35 dB too
+   soon after 160 ms. Fixed modes rung by the plucks, and noise through short wide modes dying as slowly as the room.
 
 **Bowed and blown**
 1. The mean level of each harmonic over the whole note, not at one moment.
@@ -78,6 +82,22 @@ Kept for ranking and for the last adjustments, not for finding the patch.
 - **Complexity charges what a person has to turn**, not what was measured: thirty measured modes are one part, "the strings".
 - **It has to agree with the listening so far** before it is used: the six accepted patches ahead of the turned-down ones, and
   exact harmonics held still behind the same harmonics moving.
+
+### Tried on what has been listened to
+
+Each part against the recording in dB. "Itself" is the recording's first half against its second: the allowance.
+
+| | Harmonics' levels | Movement | Start |
+|---|---|---|---|
+| Violin: itself / turned down / bow model / accepted / with operators | 2.4 / 2.1 / 4.1 / 0.2 / 3.0 | 0.8 / **3.5** / 1.3 / 0.9 / 1.0 | - / 2.2 / **8.7** / 2.2 / 2.0 |
+| Cello: the same | 3.4 / 2.4 / 5.3 / 0.3 / 4.2 | 1.6 / **3.9** / 0.9 / 1.9 / 1.9 | - / 7.6 / **14.6** / 8.8 / 7.6 |
+| Clarinet: the same, with a reed model | 1.4 / 2.6 / 4.3 / 0.1 / 4.5 | 1.1 / 1.3 / 1.5 / 0.8 / 0.7 | - / 3.1 / **11.8** / 3.7 / 3.6 |
+
+The levels alone, which is what the search asks for, don't tell the turned-down ones from the accepted. The movement does
+for the strings, the start does for the blown models, and for the clarinet it's the noise: 13 dB too much above 7 kHz.
+"With operators" was judged to largely hold up, so levels a few dB over the allowance can be forgiven when the rest is right.
+Its cello has 14 to 21 dB too little noise above 2 kHz, since the search's low-pass filter came with its operators and
+swallows the bow: the noise has to go round that filter.
 
 ## Pictures
 
