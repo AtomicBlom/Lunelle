@@ -231,7 +231,7 @@ internal sealed class PatchEmitter(MusicContext context)
 			return $"Env.Decay({Code.F(w[1])})";
 		if (w.Length >= 5 && w[0] == "adsr")
 		{
-			// After the four, in this order and each optional: "fall seconds", then "steady"
+			// After the four, in this order and each optional: "fall seconds", "steady", "delay seconds"
 			var at = 5;
 			var fall = "";
 			if (w.Length >= at + 2 && w[at] == "fall")
@@ -240,10 +240,18 @@ internal sealed class PatchEmitter(MusicContext context)
 				at += 2;
 			}
 			var steady = w.Length > at && w[at] == "steady";
-			if (w.Length == at + (steady ? 1 : 0))
-				return $"Env.Adsr({Code.F(w[1])}, {Code.F(w[2])}, {Code.F(w[3])}, {Code.F(w[4])}{fall}{(steady ? ", steady: true" : "")})";
+			if (steady)
+				at++;
+			var delay = "";
+			if (w.Length == at + 2 && w[at] == "delay")
+			{
+				delay = $", delay: {Code.F(w[at + 1])}";
+				at += 2;
+			}
+			if (w.Length == at)
+				return $"Env.Adsr({Code.F(w[1])}, {Code.F(w[2])}, {Code.F(w[3])}, {Code.F(w[4])}{fall}{(steady ? ", steady: true" : "")}{delay})";
 		}
-		throw new FormatError($"\"{text}\" isn't an envelope (\"gate\", \"decay s\" or \"adsr a d s r [fall f] [steady]\")", where);
+		throw new FormatError($"\"{text}\" isn't an envelope (\"gate\", \"decay s\" or \"adsr a d s r [fall f] [steady] [delay s]\")", where);
 	}
 
 	private static string LevelArgs(Op o, bool force)

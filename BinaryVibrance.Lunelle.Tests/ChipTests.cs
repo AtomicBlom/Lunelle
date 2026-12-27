@@ -454,6 +454,57 @@ public class ChipTests
 	}
 
 	[Test]
+	public void A_delayed_pluck_rings_late_and_as_one_that_isnt()
+	{
+		// A mode rung by a level's click, at once and 100 ms on: the same sound, that much later
+		static Patch Pluck(float delay) => Patch.Build("pluck", p =>
+		{
+			var click = p.Level(Env.Adsr(0.0005f, 0.0005f, 0f, 0.001f, delay: delay));
+			p.Out(p.Modes(Mode.At(1f, 0.4f)).DrivenBy(click));
+		});
+		using var prompt = new ChipRig();
+		prompt.Chip.NoteOn(prompt.Chip.AddInstrument(Pluck(0f)), 69, velocity: 1f);
+		prompt.Seconds(0.5);
+		using var late = new ChipRig();
+		late.Chip.NoteOn(late.Chip.AddInstrument(Pluck(0.1f)), 69, velocity: 1f);
+		late.Seconds(0.5);
+		late.PeakBoth(0, 0.099).ShouldBe(0f);
+		prompt.RmsLeft(0, 0.2).ShouldBeGreaterThan(0.01f);
+		late.RmsLeft(0.1, 0.2).ShouldBe(prompt.RmsLeft(0, 0.2), 0.001f);
+	}
+
+	[Test]
+	public void A_note_let_go_before_its_delay_is_up_still_plays_what_is_struck()
+	{
+		using var rig = new ChipRig();
+		var struck = rig.Chip.AddInstrument(Patch.Build("struck", p => p.Out(p.Sine(1f, Env.Adsr(0.001f, 0.2f, 0f, 0.1f, delay: 0.1f)))));
+		var note = rig.Chip.NoteOn(struck, 69, velocity: 1f);
+		rig.Seconds(0.03);
+		rig.Chip.NoteOff(note);
+		rig.Seconds(0.3);
+		rig.PeakBoth(0, 0.099).ShouldBe(0f);
+		rig.RmsLeft(0.1, 0.05).ShouldBeGreaterThan(0.05f);
+	}
+
+	[Test]
+	public void A_mono_patch_struck_again_waits_out_its_delay_and_isnt_taken_as_over()
+	{
+		using var rig = new ChipRig();
+		var mono = rig.Chip.AddInstrument(Patch.Build("mono", p =>
+		{
+			p.Out(p.Sine(1f, Env.Adsr(0.001f, 0.1f, 0f, 0.1f, delay: 0.1f)));
+			p.Mono();
+		}));
+		var first = rig.Chip.NoteOn(mono, 69, velocity: 1f);
+		rig.Seconds(0.12);
+		rig.Chip.NoteOff(first);
+		rig.Seconds(0.02);
+		rig.Chip.NoteOn(mono, 72, velocity: 1f);
+		rig.Seconds(0.3);
+		rig.RmsLeft(0.245, 0.03).ShouldBeGreaterThan(0.05f);
+	}
+
+	[Test]
 	public void A_held_note_with_a_fall_fades_while_held()
 	{
 		// Straight to a sustain of 1, then 60 dB over the fall's second, the key still down: 30 dB quieter half a second on
