@@ -44,6 +44,12 @@ Measure each part, write it as operators, and look at (or measure) that part alo
    what made the piano "breathy rather than a hit".
 5. More than one rise in the harmonics' levels means more than one player: a pluck each, delayed and detuned. A `level`
    that ramps for the delay and drops at once is a delayed pluck.
+6. For several players, only the tones need finding, and they can be read straight off (a matrix pencil on each harmonic's
+   band: every dying tone in it, with no guess to start from). When each pluck falls, and how much of each tone it starts, is
+   then a linear problem: matching pursuit over the tones and the possible moments. Three seconds for 86 modes and four
+   plucks, against one that was guessed by hand from the graphs and turned down. Two things it needs: each moment weighed by
+   how loud the band is about then, or the quiet players and the tail are ignored; and the ramp itself taken off again (the
+   `level` heard at minus the modes' lean), or it thumps.
 
 **Bowed and blown**
 1. The mean level of each harmonic over the whole note, not at one moment.
@@ -55,7 +61,9 @@ Measure each part, write it as operators, and look at (or measure) that part alo
 4. The start: these were at full level with every harmonic there within 10 ms. A copy that swells over 30 to 80 ms sounds blown.
 5. The noise between the harmonics in six or so bands, matched band by band: noise through short, wide `modes`.
 6. The steady tone was a `harmonics` wave at the measured levels. This is the one place the present search does well (0.2 for
-   a still tone), so its operators should be tried there, with the movement, room and noise put round them.
+   a still tone), so its operators belong there, with the movement, room and noise put round them. Tried on three notes with
+   patches that had been turned down (three or four sines each): by the graphs they then move as the recording does. The
+   slow wander has to bend every sine by its ratio, modulators too, or the tone changes as it wanders. Not yet judged by ear.
 
 ## The score
 
