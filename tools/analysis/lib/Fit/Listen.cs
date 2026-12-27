@@ -219,7 +219,7 @@ public static class Listen
 			if ((string?)op!["envelope"] is { } envelope && envelope.Split(' ') is ["adsr", ..] words)
 			{
 				for (var i = 1; i < words.Length; i++)
-					if (i is 1 or 2 or 4 || words[i - 1] == "fall")
+					if (i is 1 or 2 or 4 || words[i - 1] is "fall" or "delay")
 						words[i] = (double.Parse(words[i], CultureInfo.InvariantCulture) * times).ToString("0.######", CultureInfo.InvariantCulture);
 				op["envelope"] = string.Join(' ', words);
 			}

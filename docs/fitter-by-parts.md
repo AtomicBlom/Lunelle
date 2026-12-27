@@ -42,15 +42,12 @@ Measure each part, write it as operators, and look at (or measure) that part alo
 3. Turn the harmonics' signs so that the strike's own push cancels, or the click is heard through the modes.
 4. What isn't harmonic in the first 0.1 s is the body: a dozen or so fixed `modes`, short. It is not noise. Noise there is
    what made the piano "breathy rather than a hit".
-5. More than one rise in the harmonics' levels means more than one player: a pluck each, delayed and detuned. A `level`
-   that ramps for the delay and drops at once is a delayed pluck.
-6. For several players, only the tones need finding, and they can be read straight off (a matrix pencil on each harmonic's
-   band: every dying tone in it, with no guess to start from). When each pluck falls, and how much of each tone it starts, is
-   then a linear problem: matching pursuit over the tones and the possible moments. Three seconds for 86 modes and four
-   plucks, against one that was guessed by hand from the graphs and turned down. Two things it needs: each moment weighed by
-   how loud the band is about then, or the quiet players and the tail are ignored; and the ramp itself taken off again (the
-   `level` heard at minus the modes' lean), or it thumps. Taken off by a bare `level` it clicks when let go, so by a
-   short dull mode (600 Hz, 5 ms) in the same bank.
+5. More than one rise in the harmonics' levels means more than one player: a pluck each, late (the envelope's `delay`) and
+   detuned. Solve for them rather than guess: each harmonic's tones by matrix pencil, then the moments and each tone's share
+   by matching pursuit over the tones and the possible moments, a linear problem. Each moment is weighed by how loud the band
+   is about then, or the quiet players and the tail are ignored, and kept to a quarter of a millisecond: a whole one is
+   nearly half a cycle at 440 Hz. Before the envelopes had a delay, a `level` that ramped up and dropped stood in for one,
+   and its thump, its clicks and the noise swelling with it were each heard and turned down.
 6. **What rings between the harmonics.** A plucked section's bodies and room ring on through the whole note at tones that
    aren't the note's. The harmonics can be within 5 dB from then on and the copy still be turned down, with this dying 11 to 35 dB too
    soon after 160 ms. Fixed modes rung by the plucks, and noise through short wide modes dying as slowly as the room.
@@ -59,6 +56,9 @@ Measure each part, write it as operators, and look at (or measure) that part alo
    outlast the note and beat with it. They show as the pitch swinging fast and steadily through the tail where the copy's
    lies flat, a graph to read before any level. The matrix pencil over the tail alone (0.35 to 0.65 s) gives each one's
    pitch and decay. They stay at the same frequencies whatever is played, so they are `fixed` modes.
+8. **When the noise starts, and whether it is noise.** Its level between the harmonics can match on average and still be
+   heard as a swish: it swelled for 70 ms before a pluck where the recording is silent. Compare its level every 20 ms from
+   the start, and how flat the fine spectrum is (noise reads about -3 dB, a crowd of dying tones far lower).
 
 **Bowed and blown**
 1. The mean level of each harmonic over the whole note, not at one moment.
@@ -122,7 +122,6 @@ pitch each; for all of them, either many more or the space send has to do that w
 
 - A damper: `modes` ring on after the note is let go, so a piano can't stop.
 - More resonances an operator than 8, for a body or a room dense enough to serve every pitch.
-- A delay before an operator's envelope starts, in place of the ramp and drop.
 
 ## Order of work
 
