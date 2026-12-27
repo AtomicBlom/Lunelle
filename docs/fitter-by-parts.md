@@ -115,15 +115,43 @@ nothing over 5 kHz). The fitter should write one for every patch it proposes, fo
 
 ## Across the keyboard
 
-Not done yet: everything above is one note. The way in is that the source moves with the note and the body doesn't, so a
-harmonic's level is *source at its number* plus *body at its frequency*, in dB. Several notes sample the same body at
-different frequencies, which makes it a linear problem to solve, not a search. The narrow resonances were placed for one
-pitch each; for all of them, either many more or the space send has to do that work.
+A patch made from one note is right at that note only: elsewhere its harmonics were 5 to 25 dB out. An operator follows the
+keyboard by two numbers, `keyLevel` and `keyDecay`, each a straight line by the octave, and an instrument's harmonics are not
+straight lines. What works is several copies of the source, each following the keyboard at its own rate, solved together so
+that their signed sum is right at every recorded note.
+
+**Held notes.** Six `harmonics` waves at -20 to 20 dB an octave, solved a harmonic at a time. 1 to 7 dB out at all five notes.
+
+**Struck notes.** Banks of `modes`, a mode of each partial in each, solved a partial at a time: a partial's modes and the
+recordings' own envelopes are both known sums, so a candidate costs microseconds and nothing is rendered until the end.
+
+- Banks where the partials are heard: six for partials 1 to 8 (-20 to 20 dB an octave), three for 9 to 16, two for 17 to 24
+  and one for the loudest eight above. Partials past 16 are only heard on low notes.
+- **The strings' stiffness changes with the key.** On the piano it goes from 0.0001 at G2 to 0.0047 at G6, so the twelfth partial is
+  0.6% sharp at G2 and about 12% at G5. The middle's sharpness on every key is a good part of why it stopped sounding like a piano.
+- A slope can't be loudest in the middle of the keyboard. Only two banks cancelling can, and only if they are tuned alike:
+  a partial's modes share a tuning unless parting them pays for itself.
+- Hold a partial to silence where the recording has none, up to the top of hearing. Left alone, those rang at 7 to 19 kHz.
+- The hammer or finger is 0.1 to 0.25 s of falling noise through eight wide `modes`; the one note's body stays under it.
+- Weigh the note that has been listened to above the rest, or it is traded away for the others.
+
+By a picture of the whole note (bands of a third of an octave by ten moments), dB out at the five notes, low to high:
+
+| | One-note patch | Partial by partial |
+|---|---|---|
+| Piano | 16.7, 8.5, 2.4, 13.2, 19.9 | 4.4, 5.5, 4.0, 7.3, 6.1 |
+| Harp | 22.3, 12.6, 3.8, 12.2, 17.9 | 3.7, 7.2, 4.6, 8.3, 7.3 |
+
+It needs the recordings. A held note left out of the solve was 4 to 20 dB out, so one or two notes are not enough, and what
+lies past the lowest and highest recorded is a guess.
 
 ## What Lunelle lacks for this
 
 - A damper: `modes` ring on after the note is let go, so a piano can't stop.
 - More resonances an operator than 8, for a body or a room dense enough to serve every pitch.
+- A level by key that isn't a straight line, or an operator that plays only part of the keyboard: most of a struck patch's 16
+  operators now go on imitating one.
+- A stiffness for `modes` that follows the key, and an envelope's `delay` that does.
 
 ## Order of work
 
