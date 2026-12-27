@@ -153,7 +153,7 @@ internal sealed class ChipVoice
 			op.LossScale = 1f;
 			op.DetuneRatio = spec.DetuneCents == 0f ? 1f : Units.CentsToRatio(spec.DetuneCents);
 			op.LossPeriod = float.NaN;
-			_attackFrames = MathF.Max(_attackFrames, spec.Envelope.Attack * _rate);
+			_attackFrames = MathF.Max(_attackFrames, (spec.Envelope.Delay + spec.Envelope.Attack) * _rate);
 			switch (spec.Kind)
 			{
 				case OperatorKind.Sample:
@@ -647,7 +647,7 @@ internal sealed class ChipVoice
 	}
 
 	private bool EnvelopeDone(ref OpState op, OperatorSpec spec) =>
-		op.Env.IsIdle || (spec.Envelope.Sustain <= 0f && op.Env.Level < Silent && AgeFrames > _attackFrames + 1f);
+		op.Env.IsIdle || (spec.Envelope.Sustain <= 0f && !op.Env.IsWaiting && op.Env.Level < Silent && AgeFrames > _attackFrames + 1f);
 
 	private bool DriversIdle(OperatorSpec spec)
 	{
