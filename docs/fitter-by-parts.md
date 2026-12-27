@@ -59,6 +59,8 @@ Measure each part, write it as operators, and look at (or measure) that part alo
 8. **When the noise starts, and whether it is noise.** Its level between the harmonics can match on average and still be
    heard as a swish: it swelled for 70 ms before a pluck where the recording is silent. Compare its level every 20 ms from
    the start, and how flat the fine spectrum is (noise reads about -3 dB, a crowd of dying tones far lower).
+   Where the recording fades into a crowd of tones, noise at the same level is still heard as hiss: the one accepted dies in
+   0.3 s where matching the level asked for 0.45 to 0.6, 7 to 13 dB under the recording by 0.25 s on.
 
 **Bowed and blown**
 1. The mean level of each harmonic over the whole note, not at one moment.
