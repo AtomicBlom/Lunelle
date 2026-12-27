@@ -52,7 +52,7 @@ Measure each part, write it as operators, and look at (or measure) that part alo
    `level` heard at minus the modes' lean), or it thumps. Taken off by a bare `level` it clicks when let go, so by a
    short dull mode (600 Hz, 5 ms) in the same bank.
 6. **What rings between the harmonics.** A plucked section's bodies and room ring on through the whole note at tones that
-   aren't the note's. Every harmonic can be within 3 dB and the copy still be turned down, with this dying 11 to 35 dB too
+   aren't the note's. The harmonics can be within 5 dB from then on and the copy still be turned down, with this dying 11 to 35 dB too
    soon after 160 ms. Fixed modes rung by the plucks, and noise through short wide modes dying as slowly as the room.
 
 **Bowed and blown**
