@@ -189,9 +189,10 @@ chip.SetMacro(guitar, new Macro(1), 0.6f);
   `ChipSend.Key`, which is never heard: it is what keyed effects listen to (Sirrow's [`Compressor`](https://github.com/AtomicBlom/Sirrow/blob/master/docs/effects.md#compressor)). The master's own
   effects run last. Effects are factories, since each chip makes its own instances.
 - **Stealing.** Past its voices a note takes the voice released longest, or else the oldest, fading it out over 128
-  samples first. `Stats.StolenVoices` counts them. A note let go (`NoteOff`, `AllNotesOff`) while it waits for its
-  stolen voice to fade never starts. When every voice is already fading out for another note, a new one is lost, and
-  `Stats.DroppedNotes` counts it: raise `Voices` if that climbs.
+  samples first; a hit that silences its piece's own last takes that one's. `Stats.StolenVoices` counts them. A note
+  let go (`NoteOff`, `AllNotesOff`) while it waits for its stolen voice to fade never starts. When every voice is
+  already fading out for another note, a new one is lost, and `Stats.DroppedNotes` counts it: raise `Voices` if that
+  climbs.
 - **Notes played for a time** (`Play(…, seconds)`, or a song's notes) are let go at their frame, not at the start of the
   block they end in, so a note shorter than a block still sounds.
 - **Mono** patches have one voice: a new note moves it, gliding, with its envelopes left alone.
