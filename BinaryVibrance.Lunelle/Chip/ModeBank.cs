@@ -12,6 +12,7 @@ internal sealed class ModeBank
 	private readonly float[] _a1 = new float[Mode.Max], _a2 = new float[Mode.Max], _b0 = new float[Mode.Max];
 	private readonly float[] _y1 = new float[Mode.Max], _y2 = new float[Mode.Max];
 	private readonly float[] _gain = new float[Mode.Max];
+	private readonly int[] _rests = new int[Mode.Max];   // every bit set for a mode that rests
 
 	/// <summary>Whether every mode has rung out: with nothing striking them they stay silent.</summary>
 	public bool IsStill { get; private set; } = true;
@@ -24,6 +25,7 @@ internal sealed class ModeBank
 		Array.Clear(_a2);
 		Array.Clear(_b0);
 		Array.Clear(_gain);
+		Array.Clear(_rests);
 		IsStill = true;
 	}
 
@@ -37,7 +39,19 @@ internal sealed class ModeBank
 		_b0[mode] = MathF.Sin(w);
 	}
 
-	public void SetGain(int mode, float gain) => _gain[mode] = gain;
+	/// <summary>Has <paramref name="mode"/> heard at <paramref name="gain"/>, from where it was if it rested.</summary>
+	public void SetGain(int mode, float gain)
+	{
+		_gain[mode] = gain;
+		_rests[mode] = 0;
+	}
+
+	/// <summary>Has <paramref name="mode"/> neither heard, struck nor dying away until it is given a gain again.</summary>
+	public void Rest(int mode)
+	{
+		_gain[mode] = 0f;
+		_rests[mode] = -1;
+	}
 
 	/// <summary>Adds what the first <paramref name="count"/> modes ring, struck by <paramref name="struck"/>, to <paramref name="into"/>;
 	/// <paramref name="scratch"/> holds <see cref="Mode.Max"/> samples a frame.</summary>
@@ -61,6 +75,10 @@ internal sealed class ModeBank
 				y1 = y;
 				rung[at] = gain * y;
 			}
+			// One that rests is left as it was
+			var rests = Vector128.Create<int>(_rests.AsSpan(f * 4, 4)).AsSingle();
+			y1 = Vector128.ConditionalSelect(rests, Vector128.Create<float>(_y1.AsSpan(f * 4, 4)), y1);
+			y2 = Vector128.ConditionalSelect(rests, Vector128.Create<float>(_y2.AsSpan(f * 4, 4)), y2);
 			// Kept out of the denormal range, as a resonator's Flush does
 			var least = Vector128.Create(1e-15f);
 			y1 = Vector128.AndNot(y1, Vector128.LessThan(Vector128.Abs(y1), least));

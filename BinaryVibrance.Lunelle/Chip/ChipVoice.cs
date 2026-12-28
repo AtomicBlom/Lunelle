@@ -874,10 +874,10 @@ internal sealed class ChipVoice
 		{
 			ref readonly var mode = ref modes[m];
 			var f = mode.Hz > 0f ? mode.Hz : hz * spec.Ratio * mode.Ratio;
-			// One over the top rests, unheard, until the pitch comes down
+			// One over the top rests, as it was, until the pitch comes down
 			if (f >= top)
 			{
-				bank.SetGain(m, 0f);
+				bank.Rest(m);
 				continue;
 			}
 			// Set again only when its frequency has moved: a fixed mode once a note, one on the note as the pitch moves
