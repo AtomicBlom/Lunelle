@@ -40,7 +40,8 @@ internal sealed class ChipVoice
 	private readonly DelayLine _jet = new(LineFrames);
 	private readonly DelayLine _bore = new(LineFrames);
 	private readonly float[] _pluck = new float[LineFrames];       // a pluck being shaped, before it goes into its string
-	private readonly Resonator[] _modes = new Resonator[Patch.MaxOperators * Mode.Max];   // each operator's modes, in a row
+	private readonly ModeBank[] _modes = new ModeBank[Patch.MaxOperators];   // each operator's modes
+	private readonly bool[] _silent = new bool[Patch.MaxOperators];   // whether an operator's stretch is all zeros, so it needn't be mixed
 	private float _reflect, _dc, _dcIn, _boreOut;
 	private Svf _filter;
 	private Envelope _filterEnvelope;
@@ -56,7 +57,10 @@ internal sealed class ChipVoice
 	{
 		_rate = rate;
 		for (var i = 0; i < _ops.Length; i++)
+		{
 			_ops[i].Noise = new Noise((uint)(index * Patch.MaxOperators + i + 1));
+			_modes[i] = new ModeBank();
+		}
 	}
 
 	public bool Active;
@@ -133,7 +137,7 @@ internal sealed class ChipVoice
 		{
 			var spec = specs[i];
 			ref var op = ref _ops[i];
-			op.Phase = spec.StartPhase;
+			op.Phase = spec.StartPhase - MathF.Floor(spec.StartPhase);
 			op.Y1 = op.Y2 = 0f;
 			// How the operator follows the keyboard: its level by decibels an octave, its ring by a share an octave
 			var octaves = (e.Note - 60f) / 12f;
@@ -177,7 +181,7 @@ internal sealed class ChipVoice
 					strings++;
 					break;
 				case OperatorKind.Modes:
-					Array.Clear(_modes, i * Mode.Max, Mode.Max);
+					_modes[i].Clear();
 					break;
 				case OperatorKind.Tube:
 					_jet.Clear();
@@ -378,8 +382,10 @@ internal sealed class ChipVoice
 			if (op.Env.IsIdle && spec.Kind is OperatorKind.Sine or OperatorKind.Harmonics or OperatorKind.Wave or OperatorKind.Noise or OperatorKind.Level)
 			{
 				Array.Clear(output, 0, n);
+				_silent[i] = true;
 				continue;
 			}
+			_silent[i] = false;
 			var level = spec.Level * (1f - spec.Velocity + spec.Velocity * Velocity) * op.KeyGain;
 			foreach (var macro in patch.Macros)
 				if (macro.Target == MacroTarget.OperatorLevel && macro.Operator == i)
@@ -391,8 +397,7 @@ internal sealed class ChipVoice
 			if (spec.Kind is not (OperatorKind.String or OperatorKind.Tube or OperatorKind.Modes))
 			{
 				op.Env.Fill(env);
-				for (var s = 0; s < n; s++)
-					env[s] *= level;
+				Block.Scale(env, level);
 			}
 			switch (spec.Kind)
 			{
@@ -467,28 +472,29 @@ internal sealed class ChipVoice
 			Array.Clear(mixRight, 0, n);
 			for (var t = 0; t < outputs.Length; t++)
 			{
-				var source = scratch[outputs[t].Operator];
-				float l = _tapLeft[t], r = _tapRight[t];
-				for (var s = 0; s < n; s++)
-				{
-					mix[s] += l * source[s];
-					mixRight[s] += r * source[s];
-				}
+				if (_silent[outputs[t].Operator])
+					continue;
+				var source = scratch[outputs[t].Operator].AsSpan(0, n);
+				Block.Add(mix.AsSpan(0, n), source, _tapLeft[t]);
+				Block.Add(mixRight.AsSpan(0, n), source, _tapRight[t]);
 			}
 		}
 		else
 		{
-			var first = outputs[0];
-			var source = scratch[first.Operator];
-			for (var s = 0; s < n; s++)
-				mix[s] = first.Level * source[s];
-			for (var t = 1; t < outputs.Length; t++)
+			var mixed = false;
+			foreach (var tap in outputs)
 			{
-				var tap = outputs[t];
-				source = scratch[tap.Operator];
-				for (var s = 0; s < n; s++)
-					mix[s] += tap.Level * source[s];
+				if (_silent[tap.Operator])
+					continue;
+				var source = scratch[tap.Operator].AsSpan(0, n);
+				if (mixed)
+					Block.Add(mix.AsSpan(0, n), source, tap.Level);
+				else
+					Block.Set(mix.AsSpan(0, n), source, tap.Level);
+				mixed = true;
 			}
+			if (!mixed)
+				Array.Clear(mix, 0, n);
 		}
 		if (filterSpec is not null)
 		{
@@ -510,11 +516,9 @@ internal sealed class ChipVoice
 		var peak = 0f;
 		if (idle)
 		{
-			for (var s = 0; s < n; s++)
-				peak = MathF.Max(peak, MathF.Abs(mix[s]));
+			peak = Block.Peak(mix.AsSpan(0, n));
 			if (wide)
-				for (var s = 0; s < n; s++)
-					peak = MathF.Max(peak, MathF.Abs(mixRight[s]));
+				peak = MathF.Max(peak, Block.Peak(mixRight.AsSpan(0, n)));
 		}
 
 		// Gain, the fade of a voice being stolen or choked, pan, and the sends
@@ -526,7 +530,18 @@ internal sealed class ChipVoice
 		var fade = Fade;
 		var left = gain * toLeft;
 		var right = gain * toRight;
-		if (FadeStep > 0f || fade != 1f || slot0 != 1f || slot1 != 1f)
+		if (FadeStep <= 0f && slotStep == 0f)
+		{
+			// Neither fading nor moving: one gain for the stretch
+			var by = fade * slot0;
+			if (by != 1f)
+			{
+				Block.Scale(mix.AsSpan(0, n), by);
+				if (wide)
+					Block.Scale(mixRight.AsSpan(0, n), by);
+			}
+		}
+		else
 			for (var s = 0; s < n; s++)
 			{
 				if (FadeStep > 0f)
@@ -537,59 +552,30 @@ internal sealed class ChipVoice
 					mixRight[s] *= by;
 			}
 		Fade = fade;
-		var heard = 0f;
+		var heard = Block.Peak(mix.AsSpan(0, n));
 		if (wide)
-			for (var s = 0; s < n; s++)
-				heard = MathF.Max(heard, MathF.Max(MathF.Abs(mix[s]), MathF.Abs(mixRight[s])));
-		else
-			for (var s = 0; s < n; s++)
-				heard = MathF.Max(heard, MathF.Abs(mix[s]));
+			heard = MathF.Max(heard, Block.Peak(mixRight.AsSpan(0, n)));
 		// A wide patch's two channels each hold what a centred one's single channel becomes only after its pan (1 / √2 of
 		// it a side): so the two read alike on a meter when they sound alike
 		LastPeak = MathF.Max(LastPeak, heard * gain * (wide ? 1.4142135f : 1f));
-		var into = groupLeft.AsSpan(offset, n);
-		var intoRight = groupRight.AsSpan(offset, n);
-		for (var s = 0; s < n; s++)
-		{
-			into[s] += mix[s] * left;
-			intoRight[s] += mixRight[s] * right;
-		}
+		ReadOnlySpan<float> heardLeft = mix.AsSpan(0, n), heardRight = mixRight.AsSpan(0, n);
+		Block.Add(groupLeft.AsSpan(offset, n), heardLeft, left);
+		Block.Add(groupRight.AsSpan(offset, n), heardRight, right);
 		// Most patches send nothing: skip the sends' buffers then
 		if (sendSpace != 0f)
 		{
-			var l = left * sendSpace;
-			var r = right * sendSpace;
-			into = spaceLeft.AsSpan(offset, n);
-			intoRight = spaceRight.AsSpan(offset, n);
-			for (var s = 0; s < n; s++)
-			{
-				into[s] += mix[s] * l;
-				intoRight[s] += mixRight[s] * r;
-			}
+			Block.Add(spaceLeft.AsSpan(offset, n), heardLeft, left * sendSpace);
+			Block.Add(spaceRight.AsSpan(offset, n), heardRight, right * sendSpace);
 		}
 		if (sendEcho != 0f)
 		{
-			var l = left * sendEcho;
-			var r = right * sendEcho;
-			into = echoLeft.AsSpan(offset, n);
-			intoRight = echoRight.AsSpan(offset, n);
-			for (var s = 0; s < n; s++)
-			{
-				into[s] += mix[s] * l;
-				intoRight[s] += mixRight[s] * r;
-			}
+			Block.Add(echoLeft.AsSpan(offset, n), heardLeft, left * sendEcho);
+			Block.Add(echoRight.AsSpan(offset, n), heardRight, right * sendEcho);
 		}
 		if (patch.SendKey != 0f)
 		{
-			var l = left * patch.SendKey;
-			var r = right * patch.SendKey;
-			into = keyLeft.AsSpan(offset, n);
-			intoRight = keyRight.AsSpan(offset, n);
-			for (var s = 0; s < n; s++)
-			{
-				into[s] += mix[s] * l;
-				intoRight[s] += mixRight[s] * r;
-			}
+			Block.Add(keyLeft.AsSpan(offset, n), heardLeft, left * patch.SendKey);
+			Block.Add(keyRight.AsSpan(offset, n), heardRight, right * patch.SendKey);
 		}
 		_filter.Flush();
 		_filterRight.Flush();
@@ -667,9 +653,16 @@ internal sealed class ChipVoice
 		if (modulators.Length == 0 && spec.Feedback == 0f)
 		{
 			// A plain sine: the commonest carrier, and every additive partial
+			var table = Sine.Table;
 			for (var s = 0; s < o.Length; s++)
 			{
-				o[s] = SineTable.At(phase) * e[s];
+				// SineTable.At, whose wrap a phase already in one cycle has no need of
+				var x = phase * Sine.Size;
+				var i = (int)x;
+				if (i >= Sine.Size)
+					i = Sine.Size - 1;
+				var a = table[i];
+				o[s] = (a + (table[i + 1] - a) * (x - i)) * e[s];
 				phase += dt;
 				if (phase >= 1f)
 					phase -= MathF.Floor(phase);
@@ -857,37 +850,45 @@ internal sealed class ChipVoice
 	// fixed) for its own time
 	private void RenderModes(ref OpState op, OperatorSpec spec, float[][] scratch, float[] output, int n, float hz, float level, int index)
 	{
+		var bank = _modes[index];
+		var o = output.AsSpan(0, n);
+		var strikes = false;
+		foreach (var driver in spec.Drivers)
+			strikes |= !_silent[driver];
+		o.Clear();
+		// Rung out, with nothing striking it: silence until something does
+		if (!strikes && bank.IsStill)
+		{
+			_silent[index] = true;
+			return;
+		}
 		var struck = _env.AsSpan(0, n);
 		struck.Clear();
 		foreach (var driver in spec.Drivers)
-		{
-			var from = scratch[driver].AsSpan(0, n);
-			for (var s = 0; s < n; s++)
-				struck[s] += from[s];
-		}
-		var o = output.AsSpan(0, n);
-		o.Clear();
+			if (!_silent[driver])
+				Block.Add(struck, scratch[driver].AsSpan(0, n), 1f);
 		var modes = spec.Modes;
 		var top = 0.45f * _rate;
 		for (var m = 0; m < modes.Length; m++)
 		{
-			var mode = modes[m];
+			ref readonly var mode = ref modes[m];
 			var f = mode.Hz > 0f ? mode.Hz : hz * spec.Ratio * mode.Ratio;
+			// One over the top rests, unheard, until the pitch comes down
 			if (f >= top)
+			{
+				bank.SetGain(m, 0f);
 				continue;
-			ref var ring = ref _modes[index * Mode.Max + m];
+			}
 			// Set again only when its frequency has moved: a fixed mode once a note, one on the note as the pitch moves
 			ref var setHz = ref _modeHz[index * Mode.Max + m];
 			if (f != setHz)
 			{
 				setHz = f;
-				ring.Set(f, mode.DecaySeconds * op.KeyTime, _rate);
+				bank.Set(m, f, mode.DecaySeconds * op.KeyTime, _rate);
 			}
-			var gain = mode.Level * level;
-			for (var s = 0; s < n; s++)
-				o[s] += gain * ring.Tick(struck[s]);
-			ring.Flush();
+			bank.SetGain(m, mode.Level * level);
 		}
+		bank.Ring(struck, o, modes.Length);
 	}
 
 	// The flute of the Synthesis Toolkit (STK): a jet's delay driving a bore's, through the jet's cubic
