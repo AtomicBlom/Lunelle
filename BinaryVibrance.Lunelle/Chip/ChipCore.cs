@@ -203,22 +203,35 @@ internal sealed class ChipCore
 		if (_instruments[e.Instrument] is not { Kit: { } kit } instrument || instrument.Muted || (uint)e.PieceIndex >= (uint)kit.Pieces.Count)
 			return;
 		var piece = kit.Pieces[e.PieceIndex];
+		// Before this hit starts, or it would silence itself. Each lane its own: a copy never silences the hit it copies
+		ChipVoice? silenced = null;
+		if (piece.ChokesItself)
+			foreach (var voice in _voices)
+				if (voice.Active && voice.Instrument == instrument && voice.PieceIndex == e.PieceIndex && voice.Lane == e.Lane)
+				{
+					Choke(voice);
+					if (!voice.HasPending)
+						silenced = voice;
+				}
 		var take = piece.Patch is null ? instrument.PickTake(e.PieceIndex, e.Velocity) : null;
-		Begin(instrument, instrument.PiecePatches[e.PieceIndex], in e, take);
+		Begin(instrument, instrument.PiecePatches[e.PieceIndex], in e, take, silenced);
 		if (piece.ChokeGroup <= 0)
 			return;
-		var chokeStep = 1f / (0.03f * _rate);
 		foreach (var voice in _voices)
 			if (voice.Active && voice.Instrument == instrument && voice.ChokeGroup == piece.ChokeGroup && voice.PieceIndex != e.PieceIndex)
-			{
-				voice.Release(++_released);
-				if (!voice.HasPending)
-					voice.FadeStep = MathF.Max(voice.FadeStep, chokeStep);
-			}
+				Choke(voice);
+	}
+
+	// A hit silenced by another: let go, and faded over 30 ms so it doesn't click
+	private void Choke(ChipVoice voice)
+	{
+		voice.Release(++_released);
+		if (!voice.HasPending)
+			voice.FadeStep = MathF.Max(voice.FadeStep, 1f / (0.03f * _rate));
 	}
 
 	// A note started on a free voice, or on one stolen once it has faded
-	private void Begin(ChipInstrumentState instrument, Patch patch, in ChipEvent e, SampleData? take)
+	private void Begin(ChipInstrumentState instrument, Patch patch, in ChipEvent e, SampleData? take, ChipVoice? silenced = null)
 	{
 		ChipVoice? free = null;
 		foreach (var voice in _voices)
@@ -233,21 +246,22 @@ internal sealed class ChipCore
 			return;
 		}
 
-		// None free: a copy's voice before a part's own note's (an echo is missed far less than a snare); then the one
-		// released longest, else the oldest, among those not already fading out for another note. A copy only ever takes
-		// another copy's voice
-		ChipVoice? victim = null;
-		foreach (var voice in _voices)
-		{
-			if (voice.HasPending || (e.Lane > 0 && voice.Lane == 0))
-				continue;
-			if (victim is null
-				|| (voice.Lane > 0 && victim.Lane == 0)
-				|| ((voice.Lane > 0) == (victim.Lane > 0)
-					&& ((voice.Released && (!victim.Released || voice.ReleasedOrder < victim.ReleasedOrder))
-						|| (!voice.Released && !victim.Released && voice.Order < victim.Order))))
-				victim = voice;
-		}
+		// None free: the voice this hit has just silenced, which is ending anyway. Else a copy's voice before a part's own
+		// note's (an echo is missed far less than a snare); then the one released longest, else the oldest, among those not
+		// already fading out for another note. A copy only ever takes another copy's voice
+		var victim = silenced;
+		if (victim is null)
+			foreach (var voice in _voices)
+			{
+				if (voice.HasPending || (e.Lane > 0 && voice.Lane == 0))
+					continue;
+				if (victim is null
+					|| (voice.Lane > 0 && victim.Lane == 0)
+					|| ((voice.Lane > 0) == (victim.Lane > 0)
+						&& ((voice.Released && (!victim.Released || voice.ReleasedOrder < victim.ReleasedOrder))
+							|| (!voice.Released && !victim.Released && voice.Order < victim.Order))))
+					victim = voice;
+			}
 		if (victim is null)
 		{
 			// Every voice already fading out for another note, or a copy with only parts' notes to take: this one is lost,

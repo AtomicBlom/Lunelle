@@ -2,8 +2,8 @@
 // Usage: dotnet run --file tools/kit-cut.cs -- <map.json> <outDir>
 //
 // map.json names each piece's layers and takes in the library (docs/synth.md, "Samples and kits"):
-//   { "name": "rock", "source": "…", "pieces": [ { "piece": "kick", "gainDb": 0, "pan": 0, "choke": 0, "maxSeconds": 1.0,
-//     "layers": [ { "upTo": 0.35, "takes": ["D:/libs/brd/kick_soft_1.flac", "…"] } ] } ] }
+//   { "name": "rock", "source": "…", "pieces": [ { "piece": "kick", "gainDb": 0, "pan": 0, "choke": 0, "chokesItself": false,
+//     "maxSeconds": 1.0, "layers": [ { "upTo": 0.35, "takes": ["D:/libs/brd/kick_soft_1.flac", "…"] } ] } ] }
 //
 // For each take: converted to mono 44.1 kHz floats by ffmpeg; its start trimmed to 2 ms before the first sample above
 // -50 dB of its peak; cut at maxSeconds, or sooner where the rest stays under -60 dB of its peak; its last 30 ms faded
@@ -124,6 +124,7 @@ try
 			["gainDb"] = pieceNode["gainDb"]?.GetValue<double>() ?? 0,
 			["pan"] = pieceNode["pan"]?.GetValue<double>() ?? 0,
 			["choke"] = pieceNode["choke"]?.GetValue<int>() ?? 0,
+			["chokesItself"] = pieceNode["chokesItself"]?.GetValue<bool>() ?? false,
 			["layers"] = manifestLayers,
 		});
 		Console.WriteLine($"{piece,-12} {pieceFiles,3} files {pieceBytes,10:N0} bytes");

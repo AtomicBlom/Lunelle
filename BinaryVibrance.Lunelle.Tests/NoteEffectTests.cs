@@ -200,6 +200,28 @@ public class NoteEffectTests
 	}
 
 	[Test]
+	public void A_copy_never_silences_the_hit_it_copies()
+	{
+		// A piece that chokes itself, hit on the left and copied an eighth later on the right
+		var ride = Patch.Build("ride", p => p.Out(p.Sine(1f, Env.Gate).Fixed(1000f)));
+		var song = new Song("echoed");
+		var drums = song.Track("drums", new DrumKit("cymbals", new DrumKitPiece(Kit.Ride, [], Patch: ride, ChokesItself: true)))
+			.Pan(-1f).Double(NoteCopy.At("1/8").Pan(1f));
+		song.Section("a", 1).Play(drums, Beat.Eighths((Kit.Ride, "x...x...")));
+		using var rig = new MusicRig();
+		rig.Player.Play(song);
+		rig.Step(MusicRig.Bar);
+
+		// The hit holds on under its copy; the next hit and its copy each take over from their own last, no louder
+		var alone = rig.Rms(MusicRig.Beat / 4, MusicRig.Beat / 8);
+		alone.ShouldBeGreaterThan(0.01f);
+		(rig.Rms(MusicRig.Beat, MusicRig.Beat / 2) / alone).ShouldBe(1f, 0.01f);
+		(rig.Rms(MusicRig.Beat * 3, MusicRig.Beat / 2) / alone).ShouldBe(1f, 0.01f);
+		var copy = rig.Right().AsSpan();
+		(AudioAnalysis.Rms(copy.Slice(MusicRig.Beat * 3, MusicRig.Beat / 2)) / AudioAnalysis.Rms(copy.Slice(MusicRig.Beat, MusicRig.Beat / 2))).ShouldBe(1f, 0.01f);
+	}
+
+	[Test]
 	public void Humanising_first_the_copies_echo_the_performance()
 	{
 		static List<int> Played(bool after)

@@ -132,7 +132,10 @@ A `DrumKit` is pieces, each sampled in velocity layers of alternate takes, or sy
 60 (`DrumKit.FromPatches`). `Kit` names the common pieces (`Kick`, `Snare`, `HatClosed`, `Crash` and the rest) so a
 song written for one kit plays on another; any other name is allowed. A hit picks the first layer up to its velocity
 and the next take in turn. A piece in a choke group above 0 silences the group's other pieces over 30 ms when hit: a
-closed hi-hat the open one.
+closed hi-hat the open one. Its own last hit rings on, unless the piece `ChokesItself` (`"chokesItself": true` in a
+manifest): each hit then silences the one before it the same way, so the piece sounds on one voice however long it rings.
+That suits a ride struck every beat, whose rings would otherwise pile up, a voice each. Its copies from a note effect
+silence only their own last, so an echo never silences the hit it echoes.
 
 `DrumKit.Load(read, "kits/rock/kit.json")` reads a manifest and every file it names through `read`, relative to the
 manifest's folder, so a kit loads from disk, embedded resources or a package alike. `tools/kit-cut.cs` writes these:
@@ -186,9 +189,10 @@ chip.SetMacro(guitar, new Macro(1), 0.6f);
   `ChipSend.Key`, which is never heard: it is what keyed effects listen to (Sirrow's [`Compressor`](https://github.com/AtomicBlom/Sirrow/blob/master/docs/effects.md#compressor)). The master's own
   effects run last. Effects are factories, since each chip makes its own instances.
 - **Stealing.** Past its voices a note takes the voice released longest, or else the oldest, fading it out over 128
-  samples first. `Stats.StolenVoices` counts them. A note let go (`NoteOff`, `AllNotesOff`) while it waits for its
-  stolen voice to fade never starts. When every voice is already fading out for another note, a new one is lost, and
-  `Stats.DroppedNotes` counts it: raise `Voices` if that climbs.
+  samples first; a hit that silences its piece's own last takes that one's. `Stats.StolenVoices` counts them. A note
+  let go (`NoteOff`, `AllNotesOff`) while it waits for its stolen voice to fade never starts. When every voice is
+  already fading out for another note, a new one is lost, and `Stats.DroppedNotes` counts it: raise `Voices` if that
+  climbs.
 - **Notes played for a time** (`Play(…, seconds)`, or a song's notes) are let go at their frame, not at the start of the
   block they end in, so a note shorter than a block still sounds.
 - **Mono** patches have one voice: a new note moves it, gliding, with its envelopes left alone.

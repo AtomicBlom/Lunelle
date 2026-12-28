@@ -261,7 +261,7 @@ public sealed class MusicGenerator : IIncrementalGenerator
 			var id = piece["piece"]?.Str ?? throw new FormatError("a kit's piece has a \"piece\"", piece);
 			var patch = piece["patch"]?.Str ?? throw new FormatError($"the piece '{id}' plays a \"patch\"", piece);
 			pieces.Add($"new DrumKitPiece({context.Piece(id)}, [], {Code.F(piece["gainDb"]?.Num ?? "0")}, {Code.F(piece["pan"]?.Num ?? "0")}, "
-				+ $"{piece["choke"]?.Num ?? "0"}, {context.Options.Patches}.{MusicContext.MemberPath(patch)})");
+				+ $"{piece["choke"]?.Num ?? "0"}, {context.Options.Patches}.{MusicContext.MemberPath(patch)}{(piece["chokesItself"]?.True == true ? ", ChokesItself: true" : "")})");
 		}
 		return $"new DrumKit({Code.Quote(kit.Json["name"]?.Str ?? kit.Key)}{string.Concat(pieces.Select(p => ", " + p))})";
 	}

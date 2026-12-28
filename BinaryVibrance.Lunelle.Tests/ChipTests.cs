@@ -342,6 +342,88 @@ public class ChipTests
 	}
 
 	[Test]
+	public void A_piece_that_chokes_itself_sounds_on_one_voice()
+	{
+		// A crash and a ride, each at its own pitch for as long as a hit is held; only the ride may choke itself
+		var crash = Patch.Build("crash", p => p.Out(p.Sine(1f, Env.Gate).Fixed(500f)));
+		var ride = Patch.Build("ride", p => p.Out(p.Sine(1f, Env.Gate).Fixed(3000f)));
+		List<ChipVoice> After(bool chokesItself, int hits, ChipOptions? options = null)
+		{
+			using var rig = new ChipRig(options);
+			var kit = rig.Chip.AddKit(new DrumKit("cymbals",
+				new DrumKitPiece(Kit.Crash, [], Patch: crash), new DrumKitPiece(Kit.Ride, [], Patch: ride, ChokesItself: chokesItself)));
+			rig.Chip.Hit(kit, Kit.Crash, 1f);
+			for (var hit = 0; hit < hits; hit++)
+			{
+				rig.Chip.Hit(kit, Kit.Ride, 1f);
+				rig.Seconds(0.1);
+			}
+			return [.. rig.Chip.Core.Voices.Where(v => v.Active)];
+		}
+
+		After(chokesItself: false, hits: 4).Count(v => v.PieceIndex == 1).ShouldBe(4);
+		var left = After(chokesItself: true, hits: 4);
+		left.Count(v => v.PieceIndex == 0).ShouldBe(1);
+		var last = left.Single(v => v.PieceIndex == 1);
+		last.Released.ShouldBeFalse();
+		last.Fade.ShouldBe(1f);
+
+		// With every voice taken the new hit steals the one it chokes, and still sounds
+		var full = After(chokesItself: true, hits: 4, new ChipOptions { Voices = 2 });
+		full.Select(v => v.PieceIndex).ShouldContain(1);
+		full.Single(v => v.PieceIndex == 1).Fade.ShouldBe(1f);
+	}
+
+	[Test]
+	public void On_a_full_chip_a_piece_that_chokes_itself_takes_its_own_last_hits_voice()
+	{
+		// The crash is let go and still ringing: the voice released longest, so the one any other hit would take
+		var ringing = Patch.Build("ringing", p => p.Out(p.Sine(1f, Env.Adsr(0.002f, 0.01f, 1f, 10f))));
+		using var rig = new ChipRig(new ChipOptions { Voices = 2 });
+		var kit = rig.Chip.AddKit(new DrumKit("cymbals",
+			new DrumKitPiece(Kit.Crash, [], Patch: ringing), new DrumKitPiece(Kit.Ride, [], Patch: ringing, ChokesItself: true)));
+		rig.Chip.Hit(kit, Kit.Crash, 1f);
+		rig.Seconds(0.05);
+		rig.Chip.AllNotesOff();
+		rig.Chip.Hit(kit, Kit.Ride, 1f);
+		rig.Seconds(0.05);
+		rig.Chip.Hit(kit, Kit.Ride, 1f);
+		rig.Seconds(0.05);
+		rig.Chip.Core.Voices.Where(v => v.Active).Select(v => v.PieceIndex).ShouldBe([0, 1], ignoreOrder: true);
+		rig.Chip.Core.Voices.ShouldAllBe(v => v.Fade == 1f);
+	}
+
+	[Test]
+	public void A_piece_that_chokes_itself_leaves_another_instruments_alone()
+	{
+		// One kit played as two instruments: a hit on the second is never the first's last
+		var rides = new DrumKit("rides", new DrumKitPiece(Kit.Ride, [], Patch: ChipRig.Tone, ChokesItself: true));
+		using var rig = new ChipRig();
+		var first = rig.Chip.AddKit(rides);
+		var second = rig.Chip.AddKit(rides);
+		rig.Chip.Hit(first, Kit.Ride, 1f);
+		rig.Chip.Hit(second, Kit.Ride, 1f);
+		rig.Seconds(0.1);
+		rig.Chip.Core.Voices.Where(v => v.Active && !v.Released).Select(v => v.InstrumentIndex).ShouldBe([0, 1], ignoreOrder: true);
+	}
+
+	[Test]
+	public void A_piece_that_chokes_itself_fades_its_last_hit_over_30_ms()
+	{
+		// It rings on for seconds once let go, so only the choke can end it. The second hit is too soft to hear
+		var ringing = Patch.Build("ringing", p => p.Out(p.Sine(1f, Env.Adsr(0.002f, 0.01f, 1f, 10f)).Fixed(1000f)));
+		using var rig = new ChipRig();
+		var kit = rig.Chip.AddKit(new DrumKit("cymbals", new DrumKitPiece(Kit.Ride, [], Patch: ringing, ChokesItself: true)));
+		rig.Chip.Hit(kit, Kit.Ride, 1f);
+		rig.Seconds(0.1);
+		rig.Chip.Hit(kit, Kit.Ride, 0.01f);
+		rig.Seconds(0.1);
+		var before = rig.RmsLeft(0.05, 0.04);
+		(rig.RmsLeft(0.11, 0.01) / before).ShouldBe(0.5f, 0.1f);
+		rig.RmsLeft(0.14, 0.04).ShouldBeLessThan(before / 1000f);
+	}
+
+	[Test]
 	public void A_sampled_kit_plays_its_takes_in_turn_and_its_layers_by_velocity()
 	{
 		var kit = new DrumKit("sines", new DrumKitPiece(Kit.Snare,
