@@ -134,8 +134,8 @@ song written for one kit plays on another; any other name is allowed. A hit pick
 and the next take in turn. A piece in a choke group above 0 silences the group's other pieces over 30 ms when hit: a
 closed hi-hat the open one. Its own last hit rings on, unless the piece `ChokesItself` (`"chokesItself": true` in a
 manifest): each hit then silences the one before it the same way, so the piece sounds on one voice however long it rings.
-That suits a ride struck every beat, whose rings would otherwise pile up, a voice each. A note effect's copies choke only
-their own last, so an echo never silences the hit it echoes.
+That suits a ride struck every beat, whose rings would otherwise pile up, a voice each. Its copies from a note effect
+silence only their own last, so an echo never silences the hit it echoes.
 
 `DrumKit.Load(read, "kits/rock/kit.json")` reads a manifest and every file it names through `read`, relative to the
 manifest's folder, so a kit loads from disk, embedded resources or a package alike. `tools/kit-cut.cs` writes these:
