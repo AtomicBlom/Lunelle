@@ -323,6 +323,28 @@ public class MusicGeneratorTests
 	}
 
 	[Test]
+	public void A_kit_s_file_is_made_into_the_kit_its_loader_builds()
+	{
+		const string cymbals = """
+			{ "format": "lunelle-kit/1", "pieces": [
+			  { "piece": "ride", "patch": "pluck", "gainDb": -3, "pan": 0.25, "choke": 2, "chokesItself": true },
+			  { "piece": "crash", "patch": "pluck" }
+			] }
+			""";
+		const string game = "namespace Tunes { public enum Mood { Calm, Dark } }";
+		var pluck = PatchFile.Write(PluckSpec());
+		var (output, diagnostics, _) = GenerateOver(game, ("Patches/pluck.patch.json", pluck), ("Kits/cymbals.kit.json", cymbals));
+		diagnostics.ShouldBeEmpty();
+		var generated = (DrumKit)Emit(output).GetType("Tunes.Kits")!.GetProperty("Cymbals", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
+		var loaded = DrumKit.Load(_ => System.Text.Encoding.UTF8.GetBytes(cymbals), "Kits/cymbals.kit.json", _ => PatchFile.Load(pluck));
+
+		static IEnumerable<(string, float, float, int, bool)> Pieces(DrumKit kit) =>
+			kit.Pieces.Select(p => (p.Piece.Id, p.GainDb, p.Pan, p.ChokeGroup, p.ChokesItself));
+		Pieces(generated).ShouldBe([("ride", -3f, 0.25f, 2, true), ("crash", 0f, 0f, 0, false)]);
+		Pieces(loaded).ShouldBe(Pieces(generated));
+	}
+
+	[Test]
 	public void A_mistake_in_a_music_file_is_an_error_at_its_line()
 	{
 		var broken = Song.Replace("\"patch\": \"pluck\"", "\"patch\": \"nope\"", StringComparison.Ordinal);

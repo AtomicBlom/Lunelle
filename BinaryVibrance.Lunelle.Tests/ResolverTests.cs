@@ -196,13 +196,14 @@ public class ResolverTests
 		var files = Files();
 		files[MusicFolder.ProjectFileName] = """{ "format": "lunelle/2", "name": "tunes", "macros": { "bright": 0 }, "libraries": { "lunelle": { "version": "1" } } }""";
 		files["Kits/mine/kit.json"] = """
-			{ "format": "lunelle-kit/1", "base": "lunelle:rock", "set": { "pieces[kick].gainDb": -3 },
+			{ "format": "lunelle-kit/1", "base": "lunelle:rock", "set": { "pieces[kick].gainDb": -3, "pieces[ride].chokesItself": true },
 			  "insert": [{ "into": "pieces", "item": { "piece": "clap", "layers": [{ "upTo": 1, "takes": ["clap.ogg"] }] } }] }
 			""";
 		var folder = Folder(files);
 		folder.Problems.ShouldBeEmpty();
 		var kit = folder.Resolver.Resolve(folder.Project.Root.Entry(EntryKind.Kit, "mine")!)!;
 		kit.Json["pieces"]!.Items.First(p => p["piece"]!.Str == "kick")["gainDb"]!.Num.ShouldBe("-3");
+		kit.Json["pieces"]!.Items.First(p => p["piece"]!.Str == "ride")["chokesItself"]!.True.ShouldBeTrue();
 		kit.Json["pieces"]!.Items.Last()["layers"]!.Items[0]["takes"]!.Items[0].Str.ShouldBe("//Kits/mine/clap.ogg");
 		kit.Json["pieces"]!.Items[0]["layers"]!.Items[0]["takes"]!.Items[0].Str.ShouldStartWith("lunelle//Kits/rock/");
 	}

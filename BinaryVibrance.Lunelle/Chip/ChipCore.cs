@@ -203,18 +203,26 @@ internal sealed class ChipCore
 		if (_instruments[e.Instrument] is not { Kit: { } kit } instrument || instrument.Muted || (uint)e.PieceIndex >= (uint)kit.Pieces.Count)
 			return;
 		var piece = kit.Pieces[e.PieceIndex];
+		// Before this hit starts, or it would silence itself. Each lane its own: a copy never silences the hit it copies
+		if (piece.ChokesItself)
+			foreach (var voice in _voices)
+				if (voice.Active && voice.Instrument == instrument && voice.PieceIndex == e.PieceIndex && voice.Lane == e.Lane)
+					Choke(voice);
 		var take = piece.Patch is null ? instrument.PickTake(e.PieceIndex, e.Velocity) : null;
 		Begin(instrument, instrument.PiecePatches[e.PieceIndex], in e, take);
 		if (piece.ChokeGroup <= 0)
 			return;
-		var chokeStep = 1f / (0.03f * _rate);
 		foreach (var voice in _voices)
 			if (voice.Active && voice.Instrument == instrument && voice.ChokeGroup == piece.ChokeGroup && voice.PieceIndex != e.PieceIndex)
-			{
-				voice.Release(++_released);
-				if (!voice.HasPending)
-					voice.FadeStep = MathF.Max(voice.FadeStep, chokeStep);
-			}
+				Choke(voice);
+	}
+
+	// A hit silenced by another: let go, and faded over 30 ms so it doesn't click
+	private void Choke(ChipVoice voice)
+	{
+		voice.Release(++_released);
+		if (!voice.HasPending)
+			voice.FadeStep = MathF.Max(voice.FadeStep, 1f / (0.03f * _rate));
 	}
 
 	// A note started on a free voice, or on one stolen once it has faded

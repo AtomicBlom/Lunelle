@@ -64,7 +64,7 @@ public class DrumKitTests
 		      "layers": [ { "upTo": 0.35, "takes": ["kick_1a.wav", "kick_1b.wav"] },
 		                  { "upTo": 1.0,  "takes": ["kick_2a.wav"] } ] },
 		    { "piece": "hat-closed", "choke": 1, "layers": [ { "upTo": 1.0, "takes": ["hat_1a.wav"] } ] },
-		    { "piece": "cowbell", "layers": [ { "upTo": 1.0, "takes": ["cowbell_1a.wav"] } ] }
+		    { "piece": "cowbell", "chokesItself": true, "layers": [ { "upTo": 1.0, "takes": ["cowbell_1a.wav"] } ] }
 		  ]
 		}
 		""";
@@ -86,6 +86,7 @@ public class DrumKitTests
 		kick.Layers[0].Takes[0].Samples[10].ShouldBe(0.25f);
 		kit.Pieces[kit.IndexOf(Kit.HatClosed)].ChokeGroup.ShouldBe(1);
 		kit.IndexOf(new DrumPiece("cowbell")).ShouldBe(2);
+		kit.Pieces.Select(p => p.ChokesItself).ShouldBe([false, false, true]);
 		kit.IndexOf(Kit.Crash).ShouldBe(-1);
 	}
 

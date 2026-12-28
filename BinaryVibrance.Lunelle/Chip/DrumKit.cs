@@ -110,7 +110,7 @@ public sealed class DrumKit
 				var made = patch!(patchName);
 				if (made is null)
 					Fail($"no patch is named '{patchName}'.");
-				pieces.Add(new DrumKitPiece(new DrumPiece(entry.Piece), [], entry.GainDb, entry.Pan, entry.Choke, made));
+				pieces.Add(new DrumKitPiece(new DrumPiece(entry.Piece), [], entry.GainDb, entry.Pan, entry.Choke, made, entry.ChokesItself));
 				continue;
 			}
 			if (entry.Layers.Count == 0)
@@ -140,7 +140,7 @@ public sealed class DrumKit
 				}
 				layers[l] = new DrumLayer(layer.UpTo, takes);
 			}
-			pieces.Add(new DrumKitPiece(new DrumPiece(entry.Piece), layers, entry.GainDb, entry.Pan, entry.Choke));
+			pieces.Add(new DrumKitPiece(new DrumPiece(entry.Piece), layers, entry.GainDb, entry.Pan, entry.Choke, ChokesItself: entry.ChokesItself));
 		}
 		return new DrumKit(manifest.Name, [.. pieces]);
 	}

@@ -88,7 +88,7 @@ sealed class OverrideSchema
 	private static OverrideSchema MakeKit()
 	{
 		var layer = new OverrideSchema(item => item["upTo"]?.Num is { } upTo ? Number(upTo) : null).Values("upTo", "takes");
-		var piece = new OverrideSchema(item => item["piece"]?.Str).Values("piece", "patch", "gainDb", "pan", "choke").With("layers", layer);
+		var piece = new OverrideSchema(item => item["piece"]?.Str).Values("piece", "patch", "gainDb", "pan", "choke", "chokesItself").With("layers", layer);
 		return new OverrideSchema().Values("format", "title", "about", "source").With("pieces", piece);
 	}
 
