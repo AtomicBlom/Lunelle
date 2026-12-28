@@ -504,7 +504,9 @@ public class ChipTests
 			var sample = p.Sample(set, 0.5f);
 			var pluck = p.String(1f, 1f, 0.3f);
 			var flute = p.Tube().DrivenBy(breath, noise);
-			p.Out(sine, wave, noise, sample, pluck, flute);
+			var knock = p.Noise(Env.Decay(0.003f));
+			var body = p.Modes(Mode.At(1f, 0.02f), Mode.At(2.76f, 0.01f), Mode.Fixed(900f, 0.05f)).DrivenBy(knock);
+			p.Out(sine, wave, noise, sample, pluck, flute, body.At(1f, 0.3f));
 			p.Filter(Filter.LowPass(3000f, envelopeOctaves: 1f, envelope: Env.Decay(0.3f)));
 			p.Drive(0.3f);
 			p.Vibrato(5f, 0.2f);

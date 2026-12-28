@@ -44,6 +44,51 @@ public class ChipVoicingTests
 	}
 
 	[Test]
+	public void A_mode_bent_over_the_highest_frequency_waits_and_rings_on_when_it_comes_down()
+	{
+		// A mode at 21 kHz whose vibrato has it over the top (0.45 of the rate, 21.6 kHz) from a few milliseconds in until
+		// half its cycle is over, at 0.25 s: far longer than its own ring. A quiet low tone keeps the note going
+		var bent = Patch.Build("bent", p =>
+		{
+			var click = p.Noise(Env.Decay(0.002f));
+			var tone = p.Sine(1f, Env.Gate).Fixed(50f);
+			p.Out(p.Modes(Mode.At(21_000f / 440f, 0.02f)).DrivenBy(click), tone.At(0.001f));
+			p.Vibrato(2f, 12f);
+		});
+		using var rig = Played(bent, 69f, 0.4);
+
+		AudioAnalysis.Peak(rig.Left(0.1, 0.1)).ShouldBeLessThan(0.002f);
+		AudioAnalysis.Peak(rig.Left(0.24, 0.03)).ShouldBeGreaterThan(0.01f);
+	}
+
+	[Test]
+	[Arguments(OperatorKind.Sine)]
+	[Arguments(OperatorKind.Wave)]
+	[Arguments(OperatorKind.Harmonics)]
+	public void A_start_phase_outside_a_cycle_is_the_one_inside_it(OperatorKind kind)
+	{
+		// As data a phase can be any number, which Op.Phase would have wrapped
+		float[] At(float phase)
+		{
+			var patch = Patch.Build("wave", p => p.Out(kind switch
+			{
+				OperatorKind.Sine => p.Sine(1f, Env.Gate),
+				OperatorKind.Wave => p.Wave(Waveform.Saw, 1f, Env.Gate),
+				_ => p.Harmonics([1f, 0.5f], 1f, Env.Gate),
+			}));
+			var spec = PatchSpec.From(patch);
+			spec.Operators[0] = spec.Operators[0] with { StartPhase = phase };
+			using var rig = Played(spec.ToPatch(), 57f, 0.1);
+			return rig.Left(0, 0.1);
+		}
+
+		var inside = At(0.75f);
+		AudioAnalysis.Peak(inside).ShouldBeGreaterThan(0.1f);
+		Bits.ShouldBeSame(At(-0.25f), inside, "a quarter back");
+		Bits.ShouldBeSame(At(3.75f), inside, "three cycles on");
+	}
+
+	[Test]
 	public void Modes_with_nothing_ringing_them_or_too_many_are_refused()
 	{
 		Should.Throw<PatchException>(() => Patch.Build("silent", p => p.Out(p.Modes(Mode.At(1f, 1f)))));
