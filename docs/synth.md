@@ -894,8 +894,9 @@ interleaved stereo for a mix) and its rate, and, like Sirrow's `AudioAnalysis`, 
 - **No tempo change within a song,** and no meter change: a song has one of each. A swap may bring another.
 - **The workbench is not a package.** An app references its project. The roll edits a part only where its song has a
   file; a song that is code alone is edited in code.
-- **No vectorised inner loops.** The oversampler's half-band filter and the voices' operators are scalar; making them
-  wide changes the order of their sums, and so the bits a render gives.
+- **Not every inner loop is vectorised.** A voice's levels, mixing and struck modes are worked out several samples or
+  modes at once, each sum kept in its order, so a render gives the same bits. The sines, waves, strings and filters, and
+  Sirrow's oversampler, are still one sample at a time.
 - **Measured on one machine.** The costs quoted here are a Snapdragon X laptop's. A denormal costs little on ARM and a
   great deal on x64; the chip and its effects keep out of that range (envelopes go idle, filters flush once a block),
   but nothing here was timed on x64 or in WebAssembly.
