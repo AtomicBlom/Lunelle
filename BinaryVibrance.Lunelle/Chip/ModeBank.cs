@@ -12,7 +12,6 @@ internal sealed class ModeBank
 	private readonly float[] _a1 = new float[Mode.Max], _a2 = new float[Mode.Max], _b0 = new float[Mode.Max];
 	private readonly float[] _y1 = new float[Mode.Max], _y2 = new float[Mode.Max];
 	private readonly float[] _gain = new float[Mode.Max];
-	private readonly float[] _rung = new float[AudioEffect.MaxBlockFrames * Mode.Max];
 
 	/// <summary>Whether every mode has rung out: with nothing striking them they stay silent.</summary>
 	public bool IsStill { get; private set; } = true;
@@ -40,10 +39,11 @@ internal sealed class ModeBank
 
 	public void SetGain(int mode, float gain) => _gain[mode] = gain;
 
-	/// <summary>Adds what the first <paramref name="count"/> modes ring, struck by <paramref name="struck"/>, to <paramref name="into"/>.</summary>
-	public void Ring(ReadOnlySpan<float> struck, Span<float> into, int count)
+	/// <summary>Adds what the first <paramref name="count"/> modes ring, struck by <paramref name="struck"/>, to <paramref name="into"/>;
+	/// <paramref name="scratch"/> holds <see cref="Mode.Max"/> samples a frame.</summary>
+	public void Ring(ReadOnlySpan<float> struck, Span<float> into, int count, float[] scratch)
 	{
-		var rung = MemoryMarshal.Cast<float, Vector128<float>>(_rung.AsSpan());
+		var rung = MemoryMarshal.Cast<float, Vector128<float>>(scratch.AsSpan());
 		var still = Vector128<float>.Zero;
 		var fours = (count + 3) / 4;
 		for (var f = 0; f < fours; f++)
@@ -75,7 +75,7 @@ internal sealed class ModeBank
 		{
 			var sum = into[s];
 			for (var m = 0; m < count; m++)
-				sum += _rung[at + m];
+				sum += scratch[at + m];
 			into[s] = sum;
 		}
 	}

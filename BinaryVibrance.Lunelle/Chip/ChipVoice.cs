@@ -41,6 +41,7 @@ internal sealed class ChipVoice
 	private readonly DelayLine _bore = new(LineFrames);
 	private readonly float[] _pluck = new float[LineFrames];       // a pluck being shaped, before it goes into its string
 	private readonly ModeBank[] _modes = new ModeBank[Patch.MaxOperators];   // each operator's modes
+	private readonly float[] _rung = new float[ControlFrames * Mode.Max];   // each mode's ring over a stretch, before they are summed
 	private readonly bool[] _silent = new bool[Patch.MaxOperators];   // whether an operator's stretch is all zeros, so it needn't be mixed
 	private float _reflect, _dc, _dcIn, _boreOut;
 	private Svf _filter;
@@ -888,7 +889,7 @@ internal sealed class ChipVoice
 			}
 			bank.SetGain(m, mode.Level * level);
 		}
-		bank.Ring(struck, o, modes.Length);
+		bank.Ring(struck, o, modes.Length, _rung);
 	}
 
 	// The flute of the Synthesis Toolkit (STK): a jet's delay driving a bore's, through the jet's cubic
