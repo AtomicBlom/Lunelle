@@ -14,9 +14,9 @@ public sealed class Cue(string name, float initial = 0f) : CueBase(name)
 
 	internal override float InitialValue => Initial;
 
-	/// <summary>True at <paramref name="level"/> or more; false again only below <paramref name="level"/> − 0.05, so a part doesn't flap while the cue hovers.</summary>
+	/// <summary>True at <paramref name="level"/> or more; false again only below <paramref name="level"/> − 0.05, so a part doesn't flap while the cue hovers, unless <see cref="MusicPlayer.IsExact"/> says otherwise.</summary>
 	public Condition Above(float level) => new AboveCondition(this, level);
 
-	/// <summary>True at <paramref name="level"/> or less; false again only above <paramref name="level"/> + 0.05.</summary>
+	/// <summary>True at <paramref name="level"/> or less; false again only above <paramref name="level"/> + 0.05, unless <see cref="MusicPlayer.IsExact"/> says otherwise.</summary>
 	public Condition Below(float level) => new BelowCondition(this, level);
 }
