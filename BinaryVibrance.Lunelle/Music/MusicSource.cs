@@ -99,6 +99,10 @@ internal sealed class MusicSource : AudioSource
 	private volatile int _sectionStarts;
 	private volatile SongState _publishedState;
 
+	// How far back past its level a cue goes before its condition lets go
+	private const float CueMargin = 0.05f;
+	private volatile bool _isExact;
+
 	public MusicSource(SongState state)
 	{
 		_state = state;
@@ -107,6 +111,9 @@ internal sealed class MusicSource : AudioSource
 		_section = 0;
 		Array.Fill(_takenFrom, int.MaxValue);
 	}
+
+	// Set by the game: conditions let go right at their levels
+	public bool IsExact { set => _isExact = value; }
 
 	public ChipCore Core => _core;
 	public ChipStats Stats => _core.Stats;
@@ -709,6 +716,7 @@ internal sealed class MusicSource : AudioSource
 			return true;
 		var cues = _state.Cues;
 		var latches = _state.Latches;
+		var hold = _isExact ? 0f : CueMargin;
 		var top = 0;
 		foreach (var op in program)
 		{
@@ -717,7 +725,7 @@ internal sealed class MusicSource : AudioSource
 				case ConditionOpKind.Above:
 					{
 						var value = Volatile.Read(ref cues[op.Slot]);
-						var on = latches[op.Latch] ? value >= op.Value - 0.05f : value >= op.Value;
+						var on = latches[op.Latch] ? value >= op.Value - hold : value >= op.Value;
 						latches[op.Latch] = on;
 						_stack[top++] = on;
 						break;
@@ -725,7 +733,7 @@ internal sealed class MusicSource : AudioSource
 				case ConditionOpKind.Below:
 					{
 						var value = Volatile.Read(ref cues[op.Slot]);
-						var on = latches[op.Latch] ? value <= op.Value + 0.05f : value <= op.Value;
+						var on = latches[op.Latch] ? value <= op.Value + hold : value <= op.Value;
 						latches[op.Latch] = on;
 						_stack[top++] = on;
 						break;
