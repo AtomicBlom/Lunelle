@@ -55,9 +55,10 @@ public sealed class MusicPlayer : IDisposable
 	public double AheadSeconds => _aheadSeconds;
 
 	/// <summary>
-	/// Whether a part comes and goes right at its cue's level, without the 0.05 it otherwise holds on for
-	/// (<see cref="Cue.Above"/>). For cues set by hand, a step at a time, where a value sounds the same whichever way it was
-	/// come to; a game's cues hover, and leave it off. It is the player's, for whatever it plays.
+	/// Whether a condition on a cue, a part's or an exit's, lets go right at its level, without the 0.05 it otherwise holds on
+	/// for (<see cref="Cue.Above"/>, <see cref="Cue.Below"/>). For cues set by hand, a step at a time,
+	/// where a value sounds the same whichever way it was come to; a game's cues hover, and leave it off. It is the player's,
+	/// for whatever it plays.
 	/// </summary>
 	public bool IsExact
 	{
