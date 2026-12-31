@@ -54,6 +54,22 @@ public sealed class MusicPlayer : IDisposable
 	/// <summary>How far ahead of the speaker songs are rendered, in seconds: 0 renders them live, on the audio thread.</summary>
 	public double AheadSeconds => _aheadSeconds;
 
+	/// <summary>
+	/// Whether a part comes and goes right at its cue's level, without the 0.05 it otherwise holds on for
+	/// (<see cref="Cue.Above"/>). For cues set by hand, a step at a time, where a value sounds the same whichever way it was
+	/// come to; a game's cues hover, and leave it off. It is the player's, for whatever it plays.
+	/// </summary>
+	public bool IsExact
+	{
+		get;
+		set
+		{
+			field = value;
+			if (_source is { } source)
+				source.IsExact = value;
+		}
+	}
+
 	/// <summary>Whether a song is playing.</summary>
 	public bool IsPlaying => _source is not null;
 
@@ -289,7 +305,7 @@ public sealed class MusicPlayer : IDisposable
 		_gainDb.Clear();
 		_held.Clear();
 		_forced.Clear();
-		_source = new MusicSource(state);
+		_source = new MusicSource(state) { IsExact = IsExact };
 		_played = _aheadSeconds > 0 ? new AheadSource(_audio, _source, _aheadSeconds) : _source;
 		_swapping = null;
 		_audio.Play(_played, _bus);

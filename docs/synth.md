@@ -376,7 +376,9 @@ A `Cue` is a level the game sets (`music.Set(Groove.Energy, 0.7f)`); a `Cue<T>` 
 (`music.Set(Moods.Now, Mood.Calm)`). A cue is known by its object, so a game keeps its cues in static fields
 and every song uses those; one a song doesn't use is remembered for the next. Conditions are `cue.Above(x)`,
 `cue.Below(x)`, `choice.Is(value)`, combined with `&`, `|` and `!`. **`Above(x)` turns true at x and false again only
-below x − 0.05** (`Below` mirrors it), so a part doesn't flap while a cue hovers.
+below x − 0.05** (`Below` mirrors it), so a part doesn't flap while a cue hovers. Where somebody sets the cues by hand,
+`music.IsExact = true` leaves that out: parts come and go right at x, and a value sounds the same whichever way it was
+come to.
 
 **Variations.** A song can also pick for itself, between options, each time a section comes round: one drum fill this
 time, another the next. `song.Variation("fill", 3)` is a variation with options 1 to 3, and a part takes one with `Is`:

@@ -49,6 +49,34 @@ public class SequencerTests
 	}
 
 	[Test]
+	[Arguments(false, true)]
+	[Arguments(true, false)]
+	public void A_part_holds_on_a_little_past_its_level_unless_cues_are_exact(bool isExact, bool isHeard)
+	{
+		var (up, down) = (new Cue("up"), new Cue("down"));
+		var (song, track, section) = Clicks();
+		section.Play(track, Line.Quarters("1 1 1 1")).When(up.Above(0.5f));
+		section.Play(track, Line.Quarters("1 1 1 1")).When(down.Below(0.5f));
+		using var rig = new MusicRig();
+		// Said before it plays, it holds for whatever plays next
+		rig.Player.IsExact = isExact;
+		rig.Player.Set(up, 0.5f);
+		rig.Player.Set(down, 0.5f);
+		rig.Player.Play(song);
+		rig.Step(MusicRig.Bar / 2);
+		rig.Player.Set(up, 0.47f);
+		rig.Player.Set(down, 0.53f);
+		rig.Step(MusicRig.Bar * 2);
+
+		MusicRig.Onsets(rig.Left()).Exists(static at => at > MusicRig.Bar - 1000).ShouldBe(isHeard);
+
+		// And said while it plays, it is so from the next bar
+		rig.Player.IsExact = true;
+		rig.Step(MusicRig.Bar * 2);
+		MusicRig.Onsets(rig.Left()).Exists(static at => at > MusicRig.Bar * 3).ShouldBeFalse();
+	}
+
+	[Test]
 	public void An_on_phrase_part_comes_in_where_it_starts_over()
 	{
 		var cue = new Cue("energy");
