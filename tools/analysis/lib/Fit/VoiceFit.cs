@@ -11,6 +11,9 @@ public sealed record VoiceFitOptions
 	public int Rounds { get; init; } = 6;
 	public int Seed { get; init; } = 1;
 	public bool Open { get; init; }
+
+	/// <summary>Patches are judged as a SNES would play them (<see cref="Fit.SnesStage"/>), for a reference that one did. Off, they're judged as they are.</summary>
+	public bool SnesStage { get; init; }
 	public Prior? Prior { get; init; }
 
 	/// <summary>The harmonic wave alone, with no search.</summary>
@@ -54,15 +57,19 @@ public static class VoiceFit
 
 	public static VoiceFitResult Run(Target target, VoiceFitOptions options, TextWriter log)
 	{
+		if (options.SnesStage && target.Notes.Any(n => n.SampleRate is null))
+			throw new ArgumentException($"the SNES stage needs the rate {target.Name}'s sample plays at, and there is no loop to tell it by: give it (--sample-rate)");
 		var clock = System.Diagnostics.Stopwatch.StartNew();
 		// The wave takes seconds and one thread's worth of work; the search has the rest of the machine meanwhile
-		var waves = Task.Run(() => HarmonicFit.Run(target, TextWriter.Null));
+		var waves = Task.Run(() => HarmonicFit.Run(target, TextWriter.Null, options.SnesStage));
 		var operators = options.HarmonicOnly ? [] : Operators(target, options, log);
 		var finalists = operators.Concat(waves.GetAwaiter().GetResult().Take(options.HarmonicOnly ? int.MaxValue : 3))
 			.OrderBy(h => Weighed(h, options)).ToList();
 		var chosen = Choose(finalists, options);
 		var how = options.HarmonicOnly ? "one harmonic wave"
 			: string.Create(CultureInfo.InvariantCulture, $"{(options.Open ? "structure open" : "the YM2612's structures")}, {options.Rounds} rounds, seed {options.Seed}{(options.Prior is null ? "" : ", with a prior")}");
+		if (options.SnesStage)
+			how += ", heard through the SNES stage";
 		return new(finalists, chosen, string.Create(CultureInfo.InvariantCulture,
 			$"Chosen: {chosen.Label}{(chosen.Harmonic && !options.HarmonicOnly ? " (the fallback: no operator patch came near)" : "")}. {char.ToUpperInvariant(how[0])}{how[1..]}, {clock.Elapsed.TotalSeconds:0} s."));
 	}
@@ -96,7 +103,7 @@ public static class VoiceFit
 		start = [.. start.GroupBy(c => c.Genome.Key).Select(g => g.First())];
 		log.WriteLine($"{start.Count} genomes to start from, {(open ? "structure open" : "the YM2612's structures")}{(prior is null ? "" : ", with the prior")}");
 
-		var search = new Search(new Judge(target), prior, options.Seed, open, log);
+		var search = new Search(new Judge(target, options.SnesStage), prior, options.Seed, open, log);
 		var best = search.Run(start, options.Rounds);
 
 		// The finalists: the front (error against operator count), then the palette's best cells not already in it
@@ -105,6 +112,6 @@ public static class VoiceFit
 		// Cells differ already (operators, brightness, hollowness): the best ten within about 4 dB of the best
 		var others = search.Palette.Cells.Where(s => !front.Contains(s) && s.Cost < best.Cost + 0.6).Take(10);
 		finalists.AddRange(others.Select((s, i) => ($"palette-{i + 1}", s)));
-		return [.. finalists.AsParallel().Select(f => Listen.Hear(f.Label, f.Scored, target))];
+		return [.. finalists.AsParallel().Select(f => Listen.Hear(f.Label, f.Scored, target, options.SnesStage))];
 	}
 }

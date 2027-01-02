@@ -140,6 +140,12 @@ a SNES stage with the chip's Gaussian interpolation (a soft low-pass at 32 kHz),
 re-quantised as the chip's compression would), and its echo with the 8-tap filter. Fitting a clean patch heard through
 the stage lets the stage make the grit, which matched noise can't.
 
+The fitter has the first part of the SNES's: `fit sound --stage snes` hears every candidate sampled at the note's rate and
+played through the interpolation (`lib/Fit/SnesStage.cs`), as sums over harmonics in the search and as audio for the
+finalists. It's an option, since a sample from anywhere else never went through the chip. A SNES sample's own loop, played
+through it, comes back as the note the chip made to within 0.01 of the cost, except where the sample plays far above the
+chip's rate. The BRR noise, the echo, and a Mega Drive stage aren't built.
+
 ## 6. The palette and the ear
 
 **Two axes, not one**: each fit keeps the patches that no other beats on both error and operator count, so it ends with

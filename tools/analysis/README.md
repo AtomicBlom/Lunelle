@@ -38,6 +38,18 @@ so the wave is a fallback. Of operator patches that sound alike, the one with fe
 | `--prior p.json` | Starts from a style: `fit prior p.json <patchDir> ...` learns one from a folder of patches. |
 | `--rounds n`, `--seed n` | How long the search runs (6), and its seed (1). |
 | `--harmonic-only` | The wave alone, with no search. |
+| `--stage snes` | Judges every patch as a SNES would play it (below). Off by default. |
+| `--sample-rate hz` | For `--stage` with a plain recording: the rate the console played the sample at for that note. |
+
+**`--stage snes`** is for a sound that came from a SNES, not for a sample pack. The chip plays a sample at the rate its note
+takes and smooths it as it goes, which dulls its top and adds faint images above. Without the stage a patch has to imitate
+that; with it, each patch is sampled and played the same way before it's compared, so the patch itself keeps the brightness
+the console's sample had. What's saved is the patch without the stage, and the page has both to hear. The stage can't hear
+above half the sample's rate, so a patch that's louder up there than just below is charged for it.
+
+A WAV with a loop, or a SoundFont's instrument, is taken as the sample itself, and is played through the stage too. A target
+file, or a recording, is taken as already heard from the console. A target's notes can say their `sampleRate`; otherwise it's
+worked out from its loop. The stage has no BRR noise and no echo, and it's for voices only.
 
 **A drum** is fitted by a template: `--template kick`, `tom`, `snare`, `snare-thud` or `timpani`, or `--modes 117,174,...`
 for a struck body's measured partials. Without one, it's the template its name says, or the best of them all.
@@ -75,7 +87,8 @@ drum), or writes a target file for `fit sound`:
 }
 ```
 
-Each note is held for `hold` seconds under the envelope. `loop` (optional) is the sample's loop and its fundamental's
+Each note is held for `hold` seconds under the envelope. A note's `sampleRate` (optional) is the rate its sample's frames
+were played at, for `--stage`. `loop` (optional) is the sample's loop and its fundamental's
 period in it. `Target.Save` writes one.
 
 ## Tests

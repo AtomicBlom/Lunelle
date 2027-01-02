@@ -11,6 +11,10 @@ public sealed class TargetNote
 	public required double[] Audio { get; init; }
 	public required int Rate { get; init; }
 	public required Harmonics Tone { get; init; }
+	/// <summary>The rate the frames of the sample behind this note pass at, in hertz, where there is one and it's known: what a
+	/// console's stage (<see cref="SnesStage"/>) plays a patch at.</summary>
+	public double? SampleRate { get; init; }
+
 	public double[] Bands { get; private set; } = [];
 	public double Centre { get; private set; }
 	public int Period { get; private set; }
@@ -23,12 +27,12 @@ public sealed class TargetNote
 	}
 
 	/// <summary>A note heard from its start at pitch <paramref name="midi"/>, or null where it's silent: no tone to fit.</summary>
-	public static TargetNote? From(double[] audio, int rate, double midi, double maxHz)
+	public static TargetNote? From(double[] audio, int rate, double midi, double maxHz, double? sampleRate = null)
 	{
 		var tone = Harmonics.FromAudio(audio, rate, Pitch.Hz(midi), rate / 10, 60, maxHz);
 		if (tone.Power.Skip(1).Sum() <= 1e-12)
 			return null;
-		var n = new TargetNote { Midi = midi, Audio = audio, Rate = rate, Tone = tone };
+		var n = new TargetNote { Midi = midi, Audio = audio, Rate = rate, Tone = tone, SampleRate = sampleRate };
 		n.Prepare();
 		return n;
 	}
@@ -72,7 +76,10 @@ public sealed class Target
 		{
 			var wav = $"{stem}-note-{i}.wav";
 			Wav.Write(Path.Combine(dir, wav), Notes[i].Audio, Notes[i].Rate);
-			notes.Add((JsonNode)new JsonObject { ["midi"] = Notes[i].Midi, ["wav"] = wav });
+			var note = new JsonObject { ["midi"] = Notes[i].Midi, ["wav"] = wav };
+			if (Notes[i].SampleRate is { } sampleRate)
+				note["sampleRate"] = sampleRate;
+			notes.Add((JsonNode)note);
 		}
 		var json = new JsonObject
 		{
@@ -107,11 +114,14 @@ public sealed class Target
 			throw new InvalidDataException($"{path} isn't a target file (\"format\": \"{Format}\")");
 		var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
 		var maxHz = (double?)j["maxHz"] ?? 15000;
+		var loop = j["loop"] is { } l ? new LoopWave(Wav.Read(Path.Combine(dir, (string)l["wav"]!)).Samples, (double)l["period"]!) : null;
 		var notes = new List<TargetNote>();
 		foreach (var n in j["notes"]!.AsArray())
 		{
 			var (audio, rate) = Wav.Read(Path.Combine(dir, (string)n!["wav"]!));
-			if (TargetNote.From(audio, rate, (double)n["midi"]!, maxHz) is { } note)
+			var midi = (double)n["midi"]!;
+			// Where the file doesn't say the sample's rate, its loop does: so many frames to a period
+			if (TargetNote.From(audio, rate, midi, maxHz, (double?)n["sampleRate"] ?? Pitch.Hz(midi) * loop?.Period) is { } note)
 				notes.Add(note);
 		}
 		if (notes.Count == 0)
@@ -126,7 +136,7 @@ public sealed class Target
 			HeardEnvelope = envelope,
 			ModulatorEnvelope = (string?)j["modulatorEnvelope"] ?? ModulatorsOf(envelope),
 			HoldSeconds = (double?)j["hold"] ?? 0.6,
-			Loop = j["loop"] is { } l ? new LoopWave(Wav.Read(Path.Combine(dir, (string)l["wav"]!)).Samples, (double)l["period"]!) : null,
+			Loop = loop,
 		};
 	}
 

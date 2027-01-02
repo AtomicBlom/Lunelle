@@ -54,15 +54,17 @@ public static class HarmonicFit
 	}
 
 	/// <summary>Each harmonic's level as the notes have it: its power against the note's, in dB, averaged over the notes
-	/// that reach it; the loudest 1.</summary>
-	public static double[] FromNotes(Target target)
+	/// that reach it; the loudest 1. With the SNES stage, each is what the chip was given
+	/// to leave that: raised by what its interpolation takes, and none past half the sample's rate.</summary>
+	public static double[] FromNotes(Target target, bool snesStage = false)
 	{
 		var count = Math.Min(MaxHarmonics, target.Notes.Max(n => n.Tone.Power.Length - 1));
 		var db = new double[count];
 		for (var k = 1; k <= count; k++)
 		{
-			var at = target.Notes.Where(n => k < n.Tone.Power.Length && n.Tone.Power.Skip(1).Sum() > 0)
-				.Select(n => 10 * Math.Log10(n.Tone.Power[k] / n.Tone.Power.Skip(1).Sum() + 1e-12)).ToList();
+			double Cycles(TargetNote n) => k * n.Tone.F0 / n.SampleRate!.Value;
+			var at = target.Notes.Where(n => k < n.Tone.Power.Length && n.Tone.Power.Skip(1).Sum() > 0 && (!snesStage || Cycles(n) < 0.5))
+				.Select(n => 10 * Math.Log10(n.Tone.Power[k] / n.Tone.Power.Skip(1).Sum() + 1e-12) - (snesStage ? 20 * Math.Log10(SnesStage.Gain(Cycles(n))) : 0)).ToList();
 			if (at.Count == 0)
 			{
 				db[k - 1] = -120;
@@ -100,10 +102,10 @@ public static class HarmonicFit
 
 	/// <summary>The candidates, heard through Lunelle: the loop's wave and the notes' at full length, then the notes' cut
 	/// to each step of the ladder.</summary>
-	public static List<Heard> Run(Target target, TextWriter log)
+	public static List<Heard> Run(Target target, TextWriter log, bool snesStage = false)
 	{
 		var candidates = new List<(string Label, JsonObject Patch, string Structure)>();
-		var notes = FromNotes(target);
+		var notes = FromNotes(target, snesStage);
 		if (target.Loop is { } wave && FromLoop(wave) is { } loop)
 		{
 			log.WriteLine(string.Create(CultureInfo.InvariantCulture,
@@ -117,6 +119,6 @@ public static class HarmonicFit
 			log.WriteLine("loop: none of whole periods, so the notes' harmonics only");
 		foreach (var count in Ladder.Where(c => c < notes.Length).Append(notes.Length))
 			candidates.Add(($"notes-{count}", Patch(notes, null, count, target, $"{target.About}: the notes' first {count} harmonics"), $"notes' harmonics ×{count}"));
-		return [.. candidates.AsParallel().Select(c => Listen.Hear(c.Label, c.Patch, c.Structure, double.NaN, 1, target)).OrderBy(h => h.FullCost)];
+		return [.. candidates.AsParallel().Select(c => Listen.Hear(c.Label, c.Patch, c.Structure, double.NaN, 1, target, snesStage)).OrderBy(h => h.FullCost)];
 	}
 }

@@ -12,7 +12,7 @@
 //
 //   sound <reference> <outDir> [--kind auto|pitched|drum]
 //       Fits it. A voice: [--notes 48,60,72] [--open] [--prior p.json] [--rounds n] [--seed n] [--harmonic-only]
-//       [--harmonic-penalty x] writes outDir/index.html (the listening page), chosen.patch.json, patches/ and wav/.
+//       [--harmonic-penalty x] [--stage snes [--sample-rate hz]] writes outDir/index.html (the listening page), chosen.patch.json, patches/ and wav/.
 //       A drum: [--template kick|tom|snare|snare-thud|timpani] [--modes 117,174,...] [--gens n] [--pop n] [--seed n] writes
 //       <piece>.patch.json, .fit.json, .wav and its score vs-<piece>.*. Without a template, the one its name says, or
 //       the best of them all.
@@ -72,11 +72,16 @@ try
 				var modes = Numbers(Option("--modes"));
 				var gens = int.Parse(Option("--gens") ?? "40");
 				var pop = int.Parse(Option("--pop") ?? "8");
+				var stage = Option("--stage");
+				if (stage is not (null or "snes"))
+					throw new ArgumentException($"--stage is snes, not {stage}");
+				var sampleRate = Numbers(Option("--sample-rate"))?.Single();
 				var options = new VoiceFitOptions
 				{
 					Seed = seed,
 					Rounds = int.Parse(Option("--rounds") ?? "6"),
 					Open = Flag("--open"),
+					SnesStage = stage is not null,
 					HarmonicOnly = Flag("--harmonic-only"),
 					Prior = Option("--prior") is { } p ? Prior.Load(p) : null,
 				};
@@ -84,11 +89,13 @@ try
 					options = options with { HarmonicPenalty = double.Parse(penalty) };
 				if (rest.Count != 3)
 					break;
-				var source = Sources.Open(rest[1], templateName is not null || modes is not null ? "drum" : kind, notes);
+				var source = Sources.Open(rest[1], templateName is not null || modes is not null ? "drum" : kind, notes, options.SnesStage, sampleRate);
 				var outDir = rest[2];
 				Directory.CreateDirectory(outDir);
 				if (source.Struck is { } struck)
 				{
+					if (options.SnesStage)
+						throw new ArgumentException("--stage is for a voice, and this is fitted as a drum (--kind pitched says it isn't)");
 					FitDrum(struck, templateName, modes, outDir, gens, pop, seed);
 					return 0;
 				}
