@@ -319,6 +319,7 @@ public sealed class PatchBuilder
 		Between(envelope.Sustain, 0f, 1f, $"{what}'s sustain");
 		AtLeastZero(envelope.Release, $"{what}'s release");
 		AtLeastZero(envelope.Fall, $"{what}'s fall");
+		AtLeastZero(envelope.Delay, $"{what}'s delay");
 	}
 
 	private void Finite(float value, string what)

@@ -44,7 +44,10 @@ channel placed by its pan, and costs what it did. An operator in the middle is a
 envelope has them: `fall`, seconds for a held note to fall 60 dB on from its sustain (0, the default, holds it), and
 `steady`, a decay that falls at a steady rate in decibels until it reaches the sustain, where by default it eases
 toward it, fast at first and slower near it. In a patch file they follow the four numbers, in that order:
-`"adsr 0.001 0.8 0.5 0.2 fall 3 steady"`; `Filter.LowPass`, `BandPass` and `HighPass`
+`"adsr 0.001 0.8 0.5 0.2 fall 3 steady"`. After those, `delay` (`"adsr 0.0005 0.4 0 0.1 delay 0.05"`) holds the attack
+back so many seconds after the note's start: the next player of a section plucking a moment later, or noise that comes
+with it. An operator with no sustain still plays if the note is let go first, so a short note keeps it; one with a sustain
+doesn't start. A sample's delay holds back its level, not its place in the recording. `Filter.LowPass`, `BandPass` and `HighPass`
 the filters, with key tracking, velocity and an envelope of their own.
 
 | Operator | What it makes |
@@ -762,7 +765,7 @@ differs from a new spec's defaults is written, so `Write` then `Read` gives back
 ```
 
 A kind is `sine`, `harmonics` (with `"harmonics"`, the levels, and `"harmonicPhases"`, in cycles), `saw`, `pulse`, `noise`, `level`, `string`, `tube` or `modes`; a sampled operator can't be data. An
-envelope is `"gate"`, `"decay s"` or `"adsr a d s r"`; a mode `"at ratio seconds [level]"` or `"fixed hz seconds
+envelope is `"gate"`, `"decay s"` or `"adsr a d s r"` (then `fall s`, `steady` and `delay s`, each optional); a mode `"at ratio seconds [level]"` or `"fixed hz seconds
 [level]"`; a macro its number.
 
 **A derived patch or kit** has a `"base"` and says only what it changes, by paths that name an operator or a piece by
